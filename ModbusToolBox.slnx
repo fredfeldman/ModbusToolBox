@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ModbusToolBox.Framing/ModbusToolBox.Framing.csproj" />
+    <Project Path="src/ModbusToolBox.Protocol/ModbusToolBox.Protocol.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ModbusToolBox.Framing.Tests/ModbusToolBox.Framing.Tests.csproj" />
+    <Project Path="tests/ModbusToolBox.Protocol.Tests/ModbusToolBox.Protocol.Tests.csproj" />
+  </Folder>
+</Solution>

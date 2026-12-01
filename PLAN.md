@@ -1,0 +1,255 @@
+# Modbus Tool Box — Plan
+
+One Windows tool for testing and troubleshooting **Modbus RTU**, **Modbus ASCII** and **Modbus TCP**:
+act as master or slave, watch a live bus, find devices, fault-inject, and prove a device
+against the specifications.
+
+Status: M1 (protocol + framing core) implemented, 116 tests passing. Date: 2026-12-01.
+
+---
+
+## 1. Reference standards
+
+Every protocol rule in the tool cites one of these documents. The free Modbus Organization
+specs (modbus.org → Specs) are the primary source; the IEC documents are the formal
+equivalents and are only needed for edge-case disputes.
+
+| ID | Document | What we take from it |
+|----|----------|----------------------|
+| **[MB-AP]** | *MODBUS Application Protocol Specification* V1.1b3 (Modbus Organization, 2012) | PDU format (max 253 bytes), data model (coils, discrete inputs, input/holding registers), big-endian encoding, every public function code (§6), exception codes (§7), quantity limits |
+| **[MB-SL]** | *MODBUS over Serial Line Specification and Implementation Guide* V1.02 (2006) | RTU and ASCII framing, t1.5/t3.5 character timing, CRC-16 and LRC (with the reference code in the appendix), addressing 0–247, broadcast, serial defaults (19200, even parity), master/slave state diagrams, RS-485 2-wire/4-wire wiring, biasing and termination |
+| **[MB-TCP]** | *MODBUS Messaging on TCP/IP Implementation Guide* V1.0b (2006) | MBAP header (Transaction ID, Protocol ID = 0, Length, Unit ID), port 502, connection management, gateway/Unit-ID routing |
+| **[MB-SEC]** | *MODBUS/TCP Security Protocol Specification* (Modbus Organization, 2018) | Modbus over TLS (port 802), mutual X.509v3 certificate authentication, role-based authorization via a certificate extension |
+| **[IEC-61158]** | IEC 61158-5-15 / IEC 61158-6-15 (Type 15 fieldbus = Modbus) | Formal versions of the application and transport layers |
+| **[IEC-61784]** | IEC 61784-1 / -2, Communication Profile Family 15 | Profiles that bundle Modbus for industrial networks |
+| **[TIA-485]** | TIA/EIA-485-A | Electrical layer for RS-485 (what [MB-SL] builds on) |
+| **[TIA-232]** | TIA/EIA-232-F | Electrical layer for RS-232 point-to-point links |
+| **[RFC-9293]** | RFC 9293, Transmission Control Protocol | TCP behaviour behind [MB-TCP] (keep-alive, half-open connections, resets) |
+| **[RFC-8446]** | RFC 8446, TLS 1.3 (with RFC 5246 TLS 1.2 also allowed by [MB-SEC]) | Transport for [MB-SEC] |
+| **[IEEE-754]** | IEEE 754-2019 | 32/64-bit float decoding of register pairs/quads |
+| **[SUNSPEC]** | SunSpec Alliance *Information Model Specification* and the published SunSpec model definitions (JSON) | Standard Modbus register maps for solar inverters, meters and storage; used to generate emulation profiles (§3.3) |
+
+**Not covered by any standard (vendor practice; the tool must make these configurable and say so in the UI):**
+- Word order of 32/64-bit values across registers (ABCD, CDAB, BADC, DCBA). [MB-AP] only defines byte order *inside* one 16-bit register (big-endian).
+- 0-based protocol addresses vs. 1-based "4xxxx / 40001" register notation (a Modicon convention, not part of [MB-AP]).
+- **RTU-over-TCP** and **ASCII-over-TCP** (serial frames carried raw in a TCP stream, no MBAP) — common in serial-to-Ethernet converters.
+- **Modbus UDP** (MBAP over UDP/502) — IANA-registered port, but [MB-TCP] specifies only TCP.
+- Inter-frame timing above 19200 baud: [MB-SL] recommends fixed t1.5 = 750 µs and t3.5 = 1.75 ms; many devices ignore this, so the tool must allow overrides.
+
+**Conformance:** the Modbus Organization runs a conformance test program. Our "Compliance check" feature (§3.8) is self-assessment against [MB-AP]/[MB-SL]/[MB-TCP], not a certification.
+
+---
+
+## 2. Technology
+
+| Choice | Recommendation | Why |
+|--------|----------------|-----|
+| Runtime | **.NET 10** (SDK 10.0.404 installed) | Matches the other C# projects; LTS |
+| UI | **WPF** (MVVM, CommunityToolkit.Mvvm) | Dense data grids, real-time charts, docking; Windows-only is fine for a bench tool |
+| Serial | `System.IO.Ports` plus a native Win32 path for precise timing | `SerialPort` events are too coarse to split RTU frames by t3.5 when sniffing |
+| Packet capture | SharpPcap + Npcap (optional) | Passive Modbus TCP monitoring without being in the connection |
+| Charts | ScottPlot 5 (WPF) | Fast live trending of register values |
+| Tests | xUnit + com0com virtual null-modem pairs for serial loopback | Runs on one PC with no hardware |
+| CLI | `System.CommandLine` | Same engine scriptable from a terminal or CI |
+| Profiles | JSON with a published JSON Schema | Editable by hand or in the UI, validated on load, diff-friendly in git |
+| Emulation scripts | Roslyn C# scripting (`Microsoft.CodeAnalysis.CSharp.Scripting`) | Same language as the rest; only for behaviour the profile can't declare |
+
+**Existing code nearby:** `..\ModbusTool` is a clone of ClassicDIY/ModbusTool (Apache-2.0, WinForms, RTU + TCP only, no ASCII), and `..\MyModbusTool` is a partial port of it to net8.0.
+Recommendation: **write a new protocol core** (that code has no ASCII support, no timing-accurate framing and no sniffer), and borrow only UI ideas from it. Any copied file keeps its Apache-2.0 notice.
+
+---
+
+## 3. Features
+
+### 3.1 Master (client)
+- Transports: RTU serial, ASCII serial, TCP, TLS (port 802 [MB-SEC]), RTU-over-TCP, ASCII-over-TCP, UDP.
+- All public function codes from [MB-AP] §6:
+
+| FC | Name | Request limits [MB-AP] | Serial only |
+|----|------|------------------------|-------------|
+| 01 | Read Coils | 1–2000 | |
+| 02 | Read Discrete Inputs | 1–2000 | |
+| 03 | Read Holding Registers | 1–125 | |
+| 04 | Read Input Registers | 1–125 | |
+| 05 | Write Single Coil | value 0xFF00 / 0x0000 only | |
+| 06 | Write Single Register | | |
+| 07 | Read Exception Status | | ✔ |
+| 08 | Diagnostics (all sub-functions, incl. counters, Return Query Data, Restart, Force Listen Only, Change ASCII Delimiter) | | ✔ |
+| 11 | Get Comm Event Counter | | ✔ |
+| 12 | Get Comm Event Log | | ✔ |
+| 15 | Write Multiple Coils | 1–1968 | |
+| 16 | Write Multiple Registers | 1–123 | |
+| 17 | Report Server ID | | ✔ |
+| 20 | Read File Record | | |
+| 21 | Write File Record | | |
+| 22 | Mask Write Register | | |
+| 23 | Read/Write Multiple Registers | read 1–125, write 1–121 | |
+| 24 | Read FIFO Queue | ≤ 31 values | |
+| 43/14 | Read Device Identification (MEI) — basic, regular, extended, individual | | |
+| 43/13 | CANopen General Reference (send/receive raw) | | |
+| any | **Raw / user-defined PDU** (FC 65–72 and 100–110 are reserved for user functions) | | |
+
+- Polling: multiple poll groups, each with its own interval, slave ID and transport; round-robin or burst.
+- Broadcast (slave address 0) for write functions, with the turnaround delay from [MB-SL].
+- Timeouts, retries, inter-poll delay, and per-device timing overrides.
+- Data views: hex, unsigned/signed 16, 32/64-bit int, float/double [IEEE-754] in all four word orders, BCD, ASCII string, bit fields; user-defined tag names and scaling.
+
+### 3.2 Slave (server) simulator
+- Simulate any number of slave IDs on serial, or Unit IDs behind one TCP server (multiple simultaneous TCP clients).
+- Four data tables per slave, editable live; values can follow functions (ramp, sine, random, counter) or a script.
+- Answers every FC in §3.1; FC08 counters and FC11/12 event log kept as [MB-SL] describes.
+- **Fault injection** (the main troubleshooting lever):
+  - Return any exception code: 01 Illegal Function, 02 Illegal Data Address, 03 Illegal Data Value, 04 Server Device Failure, 05 Acknowledge, 06 Server Device Busy, 08 Memory Parity Error, 0A Gateway Path Unavailable, 0B Gateway Target Failed to Respond [MB-AP §7].
+  - Delay replies, drop replies, reply twice, bad CRC/LRC, wrong slave ID, wrong byte count, truncated frame, inter-character gaps over t1.5, wrong MBAP length or Transaction ID, close the TCP connection.
+  - Fire faults by rule (every Nth request, a given FC or address, a percentage).
+
+### 3.3 Device emulation
+The simulator (§3.2) answers with generic data tables. Device emulation goes further: it
+behaves like a **specific device model**, so a master, SCADA or PLC program can be built and
+tested before the real hardware is on the bench, and field problems can be reproduced in the lab.
+
+**Device profile** (one JSON file per device model; a library of profiles ships with the tool):
+- **Identity:** FC43/14 objects (VendorName, ProductCode, MajorMinorRevision, VendorUrl, ProductName, ModelName, plus private objects 0x80–0xFF) [MB-AP]; FC17 server ID and run indicator; FC07 exception status byte.
+- **Link behaviour:** supported transports and default serial settings; default slave/Unit ID; which FCs are supported (others → exception 01); the device's own quantity limits per FC, which are often lower than [MB-AP] allows (over the limit → exception 03); reply delay as fixed, range or distribution; minimum gap between requests.
+- **Register map:** address ranges for each of the four tables. Addresses not in the map → exception 02. Per point:
+  - name, description, unit, data type, word order, scaling, enumerations and bit fields;
+  - access (read-only, read/write, write-only), with writes to read-only points → exception 02 or 03, whichever the real device does;
+  - allowed range for writes (outside → exception 03, or silently clamped if the device does that);
+  - multi-register values that must be read or written as a whole block (partial access → exception, as some meters do);
+  - default value and value source: fixed, ramp, sine, random walk, formula over other points, or playback of a recorded CSV.
+- **Behaviour:**
+  - write side effects: command registers that trigger an action, then clear themselves; registers that mirror or latch others; "write then read back" confirmation;
+  - a state machine (e.g. Starting → Running → Fault) driven by timers, writes or values, which can change register values and make the device reply with exception 06 (Busy) or 04 (Failure) while in a state;
+  - FC08 diagnostics: counters, Restart Communications, Force Listen Only Mode behave as [MB-SL] describes;
+  - power-cycle: reset volatile values, keep "non-volatile" ones.
+- **Known quirks** (each one marked as non-compliant, with the rule it breaks): ignores Unit ID on TCP, answers broadcast, needs a Unit ID of 1 or 255, extra delay after a write, wrong byte count on large reads, drops the TCP connection after N seconds idle, accepts only one TCP client.
+- Optional **script hook** (C#) for behaviour the declarative profile can't express.
+
+**Building profiles:**
+- Write by hand in the profile editor (grid of points + identity + behaviour).
+- Import a register map from a vendor CSV/Excel sheet with column mapping.
+- **Learn from a real device:** run Discovery (§3.6) and Monitor/Proxy (§3.4) against it, then generate a draft profile with the supported FCs, valid address ranges, identity, observed limits, reply timing and recorded values. The user then names points and fills in types.
+- **Record & replay:** capture a real conversation through the proxy and replay the device side exactly, including timing and errors, to reproduce an intermittent field fault.
+- **SunSpec devices** (solar inverters, meters, batteries): generate a profile from the SunSpec model definitions, including the "SunS" marker at the base address and the model chain [SUNSPEC].
+
+**Running emulations:**
+- A **plant file** puts many emulated devices together: several slave IDs on one RS-485 port (multi-drop), several Unit IDs behind one TCP gateway, or each on its own TCP port/IP.
+- Every emulated device can still use the fault injection from §3.2 on top of its profile.
+- Live panel per device: current values, state, recent requests, and controls to change values or force a state by hand.
+- Emulations can be started headless from the CLI (`mbtb emulate plant.json`) for automated testing of master software.
+
+### 3.4 Bus monitor (sniffer)
+- **Serial (passive):** listen on an RS-485 tap; split frames by t1.5/t3.5 silent intervals (RTU) or `:` … CR LF (ASCII); µs timestamps; match each request to its response; flag CRC/LRC errors, timing violations, orphan replies, and two masters talking at once.
+- **TCP:** capture with Npcap, reassemble TCP streams, decode MBAP + PDU, pair by Transaction ID; latency per request.
+- **Proxy/man-in-the-middle mode:** sit between a master and a slave (TCP↔TCP, serial↔serial with two ports, TCP↔RTU) and log everything that passes, optionally injecting faults (§3.2).
+- Export to PCAPNG: TCP as-is (opens in Wireshark's Modbus/TCP dissector); serial frames wrapped so Wireshark's Modbus RTU dissector can read them; also CSV and the tool's own log format.
+
+### 3.5 Gateway
+- Modbus TCP → RTU/ASCII gateway following [MB-TCP]'s Unit-ID routing, with exceptions 0A/0B when the serial side fails. Useful for reproducing gateway problems without the customer's hardware.
+
+### 3.6 Device discovery
+- Scan slave IDs 1–247 [MB-SL] on serial, or Unit IDs on TCP.
+- **Serial settings auto-detect:** cycle baud rates (1200–115200 and custom), parity (even/odd/none, with 2 stop bits for none per [MB-SL]) and RTU vs. ASCII (7E1 is the common ASCII setting) until a valid reply arrives.
+- TCP subnet sweep for port 502 / 802.
+- Per device: which FCs are supported (exception 01 vs. a real reply), readable address ranges (binary search on exception 02), FC43/14 device identity, FC17 server ID.
+
+### 3.7 Frame & data tools
+- Frame builder: build a PDU, get the RTU/ASCII/TCP ADU with CRC/LRC/MBAP filled in; send it raw.
+- Frame decoder: paste hex (or ASCII text) from any log and get a field-by-field breakdown with errors highlighted and the spec section quoted.
+- CRC-16 (polynomial 0xA001 reflected, initial 0xFFFF, low byte first) and LRC calculators, checked against the worked examples in [MB-SL].
+- Value converter: one register set shown in every type and word order at once.
+- Timing calculator: character time, t1.5, t3.5 and expected round-trip for a baud rate and frame size.
+
+### 3.8 Test automation & compliance
+- Test sequences (JSON/YAML): steps of request → expected reply/value/exception/time limit; loops and variables; PASS/FAIL report (HTML + JUnit XML for CI).
+- Built-in **compliance check** against a device: correct exception codes for bad FC/address/quantity, quantity limits from [MB-AP], broadcast handling, MBAP echoing of Transaction ID and Unit ID, behaviour on bad CRC (must stay silent per [MB-SL]), turnaround timing.
+- Long-running soak test: hours of polling with statistics (success rate, latency min/avg/max/percentiles, error counts by type).
+
+### 3.9 Diagnostics dashboard
+- Live counters per link: requests, replies, timeouts, CRC/LRC errors, exceptions by code, retries.
+- Latency histogram and trend; per-register value trends.
+- Plain-language hints for common faults (e.g. "CRC errors at high rate + correct replies at lower baud → check termination/biasing [MB-SL] / [TIA-485]"; "no reply on any ID → check A/B polarity").
+
+### 3.10 Projects & logging
+- A project file holds connections, devices, tag maps, poll groups, simulator setups, device profiles, plant files and test sequences.
+- A device profile also works as a **tag map for the master**: point the master at a real device using the same profile and get named, scaled values with no extra setup.
+- Import/export register maps from CSV.
+- Rolling traffic log to disk with size limits.
+
+---
+
+## 4. Architecture
+
+```
+ModbusToolBox.sln
+├─ src/
+│  ├─ ModbusToolBox.Protocol     PDU model, all FC encoders/decoders, exceptions, data-type
+│  │                             conversion. Pure, no I/O. Every rule tagged with its spec ref.
+│  ├─ ModbusToolBox.Framing      RTU (CRC + t1.5/t3.5), ASCII (LRC, ':'/CRLF, changeable LF),
+│  │                             MBAP; streaming frame parsers for live and sniffed data.
+│  ├─ ModbusToolBox.Transport    Serial (incl. high-resolution timing path), TCP, TLS, UDP,
+│  │                             RTU/ASCII-over-TCP, pcap source; one ITransport interface.
+│  ├─ ModbusToolBox.Engine       Master, Slave simulator, Gateway, Proxy, Monitor, Scanner,
+│  │                             fault injection, test runner, statistics.
+│  ├─ ModbusToolBox.Emulation    Device profile model + JSON Schema, profile runtime (register
+│  │                             map, value sources, state machine, quirks, script host),
+│  │                             plant runner, profile learner, record/replay, SunSpec import.
+│  ├─ ModbusToolBox.Project      Project file model, CSV/JSON import/export, PCAPNG writer.
+│  ├─ ModbusToolBox.App          WPF UI (MVVM).
+│  └─ ModbusToolBox.Cli          `mbtb read|write|scan|sim|emulate|monitor|test …`
+├─ profiles/                     Shipped device profile library (generic meter, VFD, PLC I/O,
+│                                temperature controller, SunSpec inverter, …)
+└─ tests/
+   ├─ Protocol.Tests             Examples from [MB-AP] §6 byte for byte; limits; exceptions.
+   ├─ Framing.Tests              [MB-SL] CRC/LRC examples; split/joined/noisy byte streams.
+   ├─ Integration.Tests          Master ↔ own simulator over TCP, com0com, TLS.
+   ├─ Emulation.Tests            Every shipped profile loads, validates, and gives the exceptions
+   │                             its map promises; record → replay gives identical traffic.
+   └─ Interop.Tests (optional)   Against pymodbus / libmodbus servers and clients.
+```
+
+Rules:
+- Protocol and Framing have no dependency on I/O or UI, so the same code decodes live traffic, sniffed traffic and pasted hex.
+- Everything is async with cancellation; the UI never blocks on a port.
+- Timestamps come from `Stopwatch` (high-resolution), not `DateTime`.
+
+---
+
+## 5. Milestones
+
+| # | Milestone | Done when |
+|---|-----------|-----------|
+| M1 | Protocol + Framing core | All FCs encode/decode; CRC/LRC/MBAP pass the spec examples; streaming RTU/ASCII parsers pass split/merged/noisy tests |
+| M2 | Transports + CLI master | `mbtb read` works over RTU, ASCII, TCP, RTU-over-TCP against a real or com0com device |
+| M3 | Slave simulator + fault injection | Master ↔ simulator integration tests pass on every transport; every exception code and fault type reproducible |
+| M4 | WPF app: master, simulator, frame tools | Poll groups, live grid, value converter, frame builder/decoder usable end to end |
+| M5 | Bus monitor + proxy + PCAPNG export | Passive RS-485 sniffing with correct frame splitting at 9600–115200; TCP capture; files open in Wireshark |
+| M6 | Discovery + gateway | ID scan, serial auto-detect, FC/range probing, TCP→RTU gateway |
+| M7 | Device emulation | Profile schema + editor; profile runtime with state machine and quirks; plant files on serial multi-drop and TCP; learn-from-device and record/replay; SunSpec import; `mbtb emulate` headless; 5+ profiles in the library |
+| M8 | Test sequences, compliance check, soak, dashboard | JUnit report from CLI; compliance report on the simulator lists 0 failures, and injected faults are caught |
+| M9 | TLS ([MB-SEC]), UDP, polish, installer | Mutual-TLS session against a test server; signed installer/portable exe |
+
+The profile **schema and runtime core** of M7 should be designed during M3, so the
+simulator's data tables are just a "generic device" profile rather than a separate system.
+
+---
+
+## 6. Risks
+
+- **RTU timing on Windows:** USB-serial adapters buffer and add latency (often 1–16 ms), which breaks t3.5 frame splitting at high baud. Mitigation: set the FTDI latency timer to 1 ms where possible, fall back to CRC-validated splitting when gaps are unreliable, and show a "timing confidence" indicator.
+- **Passive serial sniffing** needs a receive-only RS-485 tap; document wiring and biasing ([TIA-485]).
+- **Npcap** is a separate install with its own license; make TCP capture optional (proxy mode works without it).
+- **Emulation fidelity:** a profile is only as accurate as its source (vendor manual or a learned capture). Mark each profile with its source and how it was checked, and flag learned profiles as drafts until verified against the real device.
+- **Vendor names in profiles:** shipped profiles stay generic ("Generic 3-phase meter"); profiles of named vendor products are user-created and kept in the user's project, not the shipped library.
+- **Script hooks** run user C# code in-process; load only scripts from the user's own project and never from received files without asking.
+- **[MB-SEC] test partners** are rare; build our own TLS server in the simulator for loopback tests.
+
+---
+
+## 7. Open decisions
+
+1. UI framework: WPF (recommended) vs. Avalonia if Linux/macOS is ever wanted.
+2. License for this project (Apache-2.0 would match the code nearby).
+3. Whether the PCAPNG serial wrapping should target Wireshark's existing dissector or a custom Lua dissector shipped with the tool.
+4. Which device types to include first in the shipped profile library.
+5. Whether emulation scripting is C# (recommended) or a sandboxed language such as Lua, if profiles will be shared between users.
