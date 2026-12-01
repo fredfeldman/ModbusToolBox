@@ -1,0 +1,166 @@
+using System.CommandLine;
+using System.Globalization;
+using System.IO.Ports;
+using ModbusToolBox.Engine;
+using ModbusToolBox.Framing;
+using ModbusToolBox.Transport;
+
+namespace ModbusToolBox.Cli;
+
+/// <summary>Raised for bad command-line input; reported without a stack trace, exit code 3.</summary>
+public sealed class UsageException(string message) : Exception(message);
+
+/// <summary>Connection options shared by every command that talks to a device.</summary>
+internal sealed class ConnectionOptions
+{
+    public readonly Option<string?> Tcp = new("--tcp") { Description = "Connect over TCP: host[:port] (port 502 if omitted)." };
+    public readonly Option<string?> Udp = new("--udp") { Description = "Connect over UDP: host[:port] (port 502 if omitted)." };
+    public readonly Option<string?> Serial = new("--serial", "-s") { Description = "Serial port, e.g. COM3." };
+    public readonly Option<string?> FramingOpt = new("--framing") { Description = "rtu, ascii or tcp (MBAP). Default: rtu on serial, tcp on TCP/UDP. Use rtu on TCP for RTU-over-TCP converters." };
+    public readonly Option<int> Baud = new("--baud", "-b") { Description = "Serial baud rate.", DefaultValueFactory = _ => 19200 };
+    public readonly Option<string> ParityOpt = new("--parity") { Description = "none, even or odd. [MB-SL] default is even.", DefaultValueFactory = _ => "even" };
+    public readonly Option<int?> DataBits = new("--data-bits") { Description = "Data bits. Default 8 (RTU) or 7 (ASCII)." };
+    public readonly Option<int?> StopBits = new("--stop-bits") { Description = "1 or 2. Default 1, or 2 when parity is none ([MB-SL])." };
+    public readonly Option<string> Unit = new("--unit", "-u") { Description = "Slave address / Unit ID (0 = serial broadcast).", DefaultValueFactory = _ => "1" };
+    public readonly Option<int> Timeout = new("--timeout") { Description = "Response timeout in ms.", DefaultValueFactory = _ => 1000 };
+    public readonly Option<int> Retries = new("--retries") { Description = "Extra attempts after a timeout or bad reply.", DefaultValueFactory = _ => 0 };
+    public readonly Option<bool> Trace = new("--trace") { Description = "Show every byte sent and received with timing." };
+
+    public ConnectionOptions()
+    {
+        FramingOpt.AcceptOnlyFromAmong("rtu", "ascii", "tcp");
+        ParityOpt.AcceptOnlyFromAmong("none", "even", "odd");
+    }
+
+    public void AddTo(Command command)
+    {
+        foreach (var o in new Option[] { Tcp, Udp, Serial, FramingOpt, Baud, ParityOpt, DataBits, StopBits, Unit, Timeout, Retries, Trace })
+            command.Add(o);
+    }
+
+    public byte GetUnit(ParseResult r)
+    {
+        var v = Numbers.Parse(r.GetValue(Unit)!, "--unit");
+        return v is >= 0 and <= 255 ? (byte)v : throw new UsageException($"--unit {v} is outside 0–255.");
+    }
+
+    public ModbusMaster CreateMaster(ParseResult r, TextWriter output)
+    {
+        var targets = new[] { r.GetValue(Tcp), r.GetValue(Udp), r.GetValue(Serial) }.Count(t => t is not null);
+        if (targets != 1)
+            throw new UsageException("Give exactly one of --tcp, --udp or --serial.");
+
+        var framingText = r.GetValue(FramingOpt);
+        IModbusTransport transport;
+        FramingMode framing;
+        SerialTiming? timing = null;
+
+        if (r.GetValue(Serial) is { } portName)
+        {
+            framing = framingText switch
+            {
+                null or "rtu" => FramingMode.Rtu,
+                "ascii" => FramingMode.Ascii,
+                _ => throw new UsageException("MBAP (tcp) framing isn't used on serial lines; choose rtu or ascii."),
+            };
+            var parity = r.GetValue(ParityOpt) switch { "none" => Parity.None, "odd" => Parity.Odd, _ => Parity.Even };
+            var dataBits = r.GetValue(DataBits) ?? (framing == FramingMode.Ascii ? 7 : 8);
+            var stopBits = (r.GetValue(StopBits) ?? (parity == Parity.None ? 2 : 1)) switch
+            {
+                1 => System.IO.Ports.StopBits.One,
+                2 => System.IO.Ports.StopBits.Two,
+                var s => throw new UsageException($"--stop-bits {s} must be 1 or 2."),
+            };
+            var settings = new SerialSettings(portName, r.GetValue(Baud), parity, dataBits, stopBits);
+            transport = new SerialTransport(settings);
+            timing = SerialTiming.ForBaudRate(settings.BaudRate, settings.BitsPerCharacter);
+        }
+        else
+        {
+            framing = framingText switch
+            {
+                null or "tcp" => FramingMode.Tcp,
+                "rtu" => FramingMode.Rtu,
+                _ => FramingMode.Ascii,
+            };
+            if (r.GetValue(Tcp) is { } tcp)
+            {
+                var (host, port) = ParseHostPort(tcp);
+                transport = new TcpTransport(host, port);
+            }
+            else
+            {
+                var (host, port) = ParseHostPort(r.GetValue(Udp)!);
+                transport = new UdpTransport(host, port);
+            }
+        }
+
+        var master = new ModbusMaster(transport, framing, new MasterOptions
+        {
+            ResponseTimeout = TimeSpan.FromMilliseconds(r.GetValue(Timeout)),
+            Retries = Math.Max(0, r.GetValue(Retries)),
+            SerialTiming = timing,
+        });
+
+        if (r.GetValue(Trace))
+        {
+            long? origin = null;
+            master.Traffic += e =>
+            {
+                origin ??= e.TimestampUs;
+                var ms = (e.TimestampUs - origin.Value) / 1000.0;
+                output.WriteLine($"  {(e.Direction == TrafficDirection.Sent ? "TX" : "RX")} {ms,10:0.000} ms  {Convert.ToHexString(e.Data).Chunk(2).Select(c => new string(c)).Aggregate((a, b) => a + " " + b)}");
+            };
+        }
+        return master;
+    }
+
+    internal static (string Host, int Port) ParseHostPort(string text)
+    {
+        var port = TcpTransport.DefaultPort;
+        var host = text;
+        if (text.StartsWith('['))
+        {
+            var close = text.IndexOf(']');
+            if (close < 0) throw new UsageException($"Bad address '{text}'.");
+            host = text[1..close];
+            if (close + 1 < text.Length)
+            {
+                if (text[close + 1] != ':') throw new UsageException($"Bad address '{text}'.");
+                port = ParsePort(text[(close + 2)..]);
+            }
+        }
+        else if (text.Count(c => c == ':') == 1)
+        {
+            var colon = text.IndexOf(':');
+            host = text[..colon];
+            port = ParsePort(text[(colon + 1)..]);
+        }
+        if (host.Length == 0) throw new UsageException($"Bad address '{text}'.");
+        return (host, port);
+    }
+
+    private static int ParsePort(string s) =>
+        int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var p) && p is > 0 and <= 65535
+            ? p
+            : throw new UsageException($"Bad port '{s}'.");
+}
+
+internal static class Numbers
+{
+    /// <summary>Parses decimal or 0x-prefixed hex.</summary>
+    public static long Parse(string text, string what)
+    {
+        var t = text.Trim().Replace("_", "");
+        var ok = t.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? long.TryParse(t[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var v)
+            : long.TryParse(t, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out v);
+        return ok ? v : throw new UsageException($"{what}: '{text}' is not a number.");
+    }
+
+    public static ushort ParseUShort(string text, string what)
+    {
+        var v = Parse(text, what);
+        return v is >= 0 and <= ushort.MaxValue ? (ushort)v : throw new UsageException($"{what} {v} is outside 0–65535.");
+    }
+}

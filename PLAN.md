@@ -4,7 +4,8 @@ One Windows tool for testing and troubleshooting **Modbus RTU**, **Modbus ASCII*
 act as master or slave, watch a live bus, find devices, fault-inject, and prove a device
 against the specifications.
 
-Status: M1 (protocol + framing core) implemented, 116 tests passing. Date: 2026-12-01.
+Status: M1 (protocol + framing core) and M2 (transports + `mbtb` CLI master) implemented, 149 tests passing.
+M2 serial transport is built but not yet tried on real hardware or a com0com pair. Date: 2026-12-01.
 
 ---
 
