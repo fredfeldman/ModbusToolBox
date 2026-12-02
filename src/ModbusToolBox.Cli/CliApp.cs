@@ -2,6 +2,7 @@ using System.CommandLine;
 using ModbusToolBox.Engine;
 using ModbusToolBox.Framing;
 using ModbusToolBox.Protocol;
+using ModbusToolBox.Protocol.Data;
 using ModbusToolBox.Transport;
 
 namespace ModbusToolBox.Cli;
@@ -128,7 +129,7 @@ public static class CliApp
             ModbusRequest request;
             if (r.GetValue(type) == "coil")
             {
-                var coils = texts.Select(ValueFormats.ParseCoil).ToArray();
+                var coils = texts.Select(CliValues.ParseCoil).ToArray();
                 request = coils.Length == 1 && !forceMultiple
                     ? WriteSingleCoilRequest.Create(start, coils[0])
                     : new WriteMultipleCoilsRequest(start, coils);
@@ -137,7 +138,7 @@ public static class CliApp
             {
                 var fmt = ValueFormats.Parse(r.GetValue(format)!);
                 var wordOrder = ValueFormats.ParseWordOrder(r.GetValue(order)!);
-                var regs = texts.SelectMany(t => ValueFormats.Encode(t, fmt, wordOrder)).ToArray();
+                var regs = texts.SelectMany(t => CliValues.Encode(t, fmt, wordOrder)).ToArray();
                 request = regs.Length == 1 && !forceMultiple
                     ? new WriteSingleRegisterRequest(start, regs[0])
                     : new WriteMultipleRegistersRequest(start, regs);

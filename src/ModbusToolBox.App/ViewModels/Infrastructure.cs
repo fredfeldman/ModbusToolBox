@@ -1,0 +1,145 @@
+using System.Collections.ObjectModel;
+using System.IO.Ports;
+using CommunityToolkit.Mvvm.ComponentModel;
+using ModbusToolBox.Engine;
+using ModbusToolBox.Engine.Simulation;
+using ModbusToolBox.Framing;
+using ModbusToolBox.Protocol;
+using ModbusToolBox.Protocol.Data;
+using ModbusToolBox.Transport;
+
+namespace ModbusToolBox.App.ViewModels;
+
+/// <summary>Runs work on the UI thread. Engine events arrive on background threads.</summary>
+public interface IUiDispatcher
+{
+    void Post(Action action);
+}
+
+/// <summary>Runs actions immediately on the calling thread (tests, design time).</summary>
+public sealed class ImmediateDispatcher : IUiDispatcher
+{
+    public void Post(Action action) => action();
+}
+
+/// <summary>A labelled value for combo boxes.</summary>
+public sealed record Choice<T>(string Label, T Value)
+{
+    public override string ToString() => Label;
+}
+
+/// <summary>Option lists shown in the UI.</summary>
+public static class Choices
+{
+    public static IReadOnlyList<Choice<LinkKind>> LinkKinds { get; } =
+        [new("TCP", LinkKind.Tcp), new("UDP", LinkKind.Udp), new("Serial", LinkKind.Serial)];
+
+    public static IReadOnlyList<Choice<FramingMode>> Framings { get; } =
+        [new("MBAP (Modbus TCP)", FramingMode.Tcp), new("RTU", FramingMode.Rtu), new("ASCII", FramingMode.Ascii)];
+
+    public static IReadOnlyList<Choice<Parity>> Parities { get; } =
+        [new("Even", Parity.Even), new("Odd", Parity.Odd), new("None", Parity.None)];
+
+    public static IReadOnlyList<int> BaudRates { get; } = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
+
+    public static IReadOnlyList<Choice<FunctionCode>> ReadFunctions { get; } =
+    [
+        new("01 Coils", FunctionCode.ReadCoils),
+        new("02 Discrete inputs", FunctionCode.ReadDiscreteInputs),
+        new("03 Holding registers", FunctionCode.ReadHoldingRegisters),
+        new("04 Input registers", FunctionCode.ReadInputRegisters),
+    ];
+
+    public static IReadOnlyList<Choice<ValueFormat>> Formats { get; } =
+        [.. Enum.GetValues<ValueFormat>().Select(f => new Choice<ValueFormat>(ValueFormats.Name(f), f))];
+
+    public static IReadOnlyList<Choice<WordOrder>> WordOrders { get; } =
+    [
+        new("ABCD (big-endian)", WordOrder.BigEndian),
+        new("CDAB (word swap)", WordOrder.WordSwap),
+        new("BADC (byte swap)", WordOrder.ByteSwap),
+        new("DCBA (little-endian)", WordOrder.LittleEndian),
+    ];
+
+    public static IReadOnlyList<Choice<DataTable>> Tables { get; } =
+    [
+        new("Coils", DataTable.Coils),
+        new("Discrete inputs", DataTable.DiscreteInputs),
+        new("Holding registers", DataTable.HoldingRegisters),
+        new("Input registers", DataTable.InputRegisters),
+    ];
+
+    public static IReadOnlyList<Choice<UnknownUnitPolicy>> UnknownUnitPolicies { get; } =
+    [
+        new("Ignore", UnknownUnitPolicy.Ignore),
+        new("Exception 0A (path unavailable)", UnknownUnitPolicy.GatewayPathUnavailable),
+        new("Exception 0B (target failed)", UnknownUnitPolicy.GatewayTargetFailedToRespond),
+    ];
+
+    public static IReadOnlyList<Choice<FrameFormat?>> DecoderFormats { get; } =
+        [new("Auto", null), new("RTU", FrameFormat.Rtu), new("ASCII", FrameFormat.Ascii), new("MBAP (TCP)", FrameFormat.Tcp)];
+
+    public static IReadOnlyList<Choice<FrameDirection>> Directions { get; } =
+        [new("Auto", FrameDirection.Unknown), new("Request", FrameDirection.Request), new("Response", FrameDirection.Response)];
+}
+
+/// <summary>A log list that keeps only the newest entries.</summary>
+public sealed class BoundedLog(int capacity = 1000) : ObservableCollection<string>
+{
+    public void Append(string line)
+    {
+        Add(line);
+        while (Count > capacity) RemoveAt(0);
+    }
+}
+
+public enum LinkKind { Tcp, Udp, Serial }
+
+/// <summary>Link settings shared by the master (where to connect) and the simulator (where to listen).</summary>
+public sealed partial class LinkSettingsViewModel : ObservableObject
+{
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsSerial), nameof(IsNetwork))]
+    private LinkKind _kind = LinkKind.Tcp;
+
+    [ObservableProperty] private string _host = "127.0.0.1";
+    [ObservableProperty] private int _port = TcpTransport.DefaultPort;
+    [ObservableProperty] private string? _portName;
+    [ObservableProperty] private int _baudRate = 19200;
+    [ObservableProperty] private Parity _parity = Parity.Even;
+    [ObservableProperty] private int _dataBits = 8;
+    [ObservableProperty] private int _stopBits = 1;
+    [ObservableProperty] private FramingMode _framing = FramingMode.Tcp;
+
+    public ObservableCollection<string> PortNames { get; } = [];
+
+    public bool IsSerial => Kind == LinkKind.Serial;
+    public bool IsNetwork => !IsSerial;
+
+    partial void OnKindChanged(LinkKind value)
+    {
+        // MBAP isn't used on serial lines; RTU is the usual default there [MB-SL].
+        if (value == LinkKind.Serial && Framing == FramingMode.Tcp) Framing = FramingMode.Rtu;
+        if (value == LinkKind.Serial && PortNames.Count == 0) RefreshPorts();
+    }
+
+    partial void OnFramingChanged(FramingMode value)
+    {
+        if (value == FramingMode.Ascii && DataBits == 8) DataBits = 7;
+        else if (value == FramingMode.Rtu && DataBits == 7) DataBits = 8;
+    }
+
+    partial void OnParityChanged(Parity value) => StopBits = value == Parity.None ? 2 : 1;
+
+    public void RefreshPorts()
+    {
+        PortNames.Clear();
+        foreach (var p in SerialTransport.AvailablePorts()) PortNames.Add(p);
+        PortName ??= PortNames.FirstOrDefault();
+    }
+
+    public SerialSettings ToSerialSettings() =>
+        new(PortName ?? throw new InvalidOperationException("Choose a serial port."), BaudRate, Parity, DataBits,
+            StopBits == 2 ? System.IO.Ports.StopBits.Two : System.IO.Ports.StopBits.One);
+
+    public string Describe() => IsSerial ? $"{PortName} {BaudRate} {DataBits}{Parity.ToString()[0]}{StopBits}, {Framing}" : $"{Kind} {Host}:{Port}, {Framing}";
+}

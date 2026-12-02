@@ -4,8 +4,12 @@ One Windows tool for testing and troubleshooting **Modbus RTU**, **Modbus ASCII*
 act as master or slave, watch a live bus, find devices, fault-inject, and prove a device
 against the specifications.
 
-Status: M1 (protocol + framing core), M2 (transports + `mbtb` CLI master) and M3 (slave simulator +
-fault injection, `mbtb simulate` / `mbtb profile`) implemented, 232 tests passing. The simulator runs
+Status: M1 (protocol + framing core), M2 (transports + `mbtb` CLI master), M3 (slave simulator +
+fault injection, `mbtb simulate` / `mbtb profile`) and M4 (WPF app: master with poll groups and an
+editable live grid, simulator with data view and fault list, frame decoder/builder with checksum and
+timing calculators, value converter) implemented, 265 tests passing. The app's view models are tested
+headless against the simulator over loopback TCP, and the app was driven by hand end to end over TCP.
+The simulator runs
 on the first version of the device-profile schema (§3.3), with the generic device as the default
 profile. Serial code paths are tested over an in-memory pipe; the serial port itself is still untried
 on real hardware or a com0com pair. Not yet in M3: value scripts (functions only: counter, ramp, sine,

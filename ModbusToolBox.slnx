@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/ModbusToolBox.App/ModbusToolBox.App.csproj" />
     <Project Path="src/ModbusToolBox.Cli/ModbusToolBox.Cli.csproj" />
     <Project Path="src/ModbusToolBox.Engine/ModbusToolBox.Engine.csproj" />
     <Project Path="src/ModbusToolBox.Framing/ModbusToolBox.Framing.csproj" />
@@ -7,6 +8,7 @@
     <Project Path="src/ModbusToolBox.Transport/ModbusToolBox.Transport.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/ModbusToolBox.App.Tests/ModbusToolBox.App.Tests.csproj" />
     <Project Path="tests/ModbusToolBox.Engine.Tests/ModbusToolBox.Engine.Tests.csproj" />
     <Project Path="tests/ModbusToolBox.Framing.Tests/ModbusToolBox.Framing.Tests.csproj" />
     <Project Path="tests/ModbusToolBox.Protocol.Tests/ModbusToolBox.Protocol.Tests.csproj" />

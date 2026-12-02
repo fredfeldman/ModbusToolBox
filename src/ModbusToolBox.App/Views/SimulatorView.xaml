@@ -1,0 +1,111 @@
+<UserControl x:Class="ModbusToolBox.App.Views.SimulatorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:ModbusToolBox.App.ViewModels"
+             xmlns:views="clr-namespace:ModbusToolBox.App.Views">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="5" />
+            <RowDefinition Height="200" />
+        </Grid.RowDefinitions>
+
+        <!-- Endpoint -->
+        <Border Style="{StaticResource Panel}">
+            <StackPanel>
+                <Border IsEnabled="{Binding IsStopped}">
+                    <StackPanel>
+                        <views:LinkSettingsView DataContext="{Binding Link}" />
+                        <WrapPanel Margin="0,4,0,0">
+                            <Label Content="Units" />
+                            <TextBox Text="{Binding Units, UpdateSourceTrigger=PropertyChanged}" Width="90" ToolTip="e.g. 1, 1-4 or 1,2,7" />
+                            <Label Content="Profile" />
+                            <TextBox Text="{Binding ProfilePath, UpdateSourceTrigger=PropertyChanged}" Width="260" ToolTip="Empty = generic device (every FC, all addresses)" />
+                            <Button Content="Browse…" Click="BrowseProfile" />
+                            <Label Content="Unknown unit (TCP)" />
+                            <ComboBox ItemsSource="{x:Static vm:Choices.UnknownUnitPolicies}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                      SelectedValue="{Binding UnknownUnit}" Width="200" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+                <WrapPanel Margin="0,4,0,0">
+                    <Button Content="Start" Command="{Binding StartCommand}" IsEnabled="{Binding IsStopped}" FontWeight="SemiBold" />
+                    <Button Content="Stop" Command="{Binding StopCommand}" IsEnabled="{Binding IsRunning}" />
+                    <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="380" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Device data -->
+            <DockPanel>
+                <WrapPanel DockPanel.Dock="Top" Margin="0,4,0,4">
+                    <TextBlock Text="Device data" Style="{StaticResource SectionTitle}" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <Label Content="Unit" />
+                    <ComboBox ItemsSource="{Binding UnitIds}" SelectedItem="{Binding SelectedUnit}" MinWidth="50" />
+                    <Label Content="Table" />
+                    <ComboBox ItemsSource="{x:Static vm:Choices.Tables}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                              SelectedValue="{Binding Table}" Width="130" />
+                    <Label Content="From" />
+                    <TextBox Text="{Binding ViewStart}" Width="60" />
+                    <Label Content="Count" />
+                    <TextBox Text="{Binding ViewCount}" Width="50" />
+                </WrapPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding Counters}" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0" />
+                <DataGrid ItemsSource="{Binding Points}" FontFamily="{StaticResource Mono}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Address" Binding="{Binding Address}" IsReadOnly="True" Width="80" />
+                        <DataGridTextColumn Header="Hex" Binding="{Binding Hex}" IsReadOnly="True" Width="70" />
+                        <DataGridTextColumn Header="Value (edit to change)" Binding="{Binding Value, UpdateSourceTrigger=LostFocus}" Width="170" />
+                        <DataGridCheckBoxColumn Header="In map" Binding="{Binding Exists, Mode=OneWay}" IsReadOnly="True" Width="60" />
+                        <DataGridTextColumn Header="" Binding="{Binding Error}" IsReadOnly="True" Width="*" Foreground="{StaticResource ErrorBrush}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
+
+            <!-- Faults -->
+            <DockPanel Grid.Column="2">
+                <TextBlock DockPanel.Dock="Top" Text="Fault injection" Style="{StaticResource SectionTitle}" Margin="0,4,0,4" />
+                <DockPanel DockPanel.Dock="Top">
+                    <Button DockPanel.Dock="Right" Content="Add" Command="{Binding AddFaultCommand}" Margin="0,2,0,2" />
+                    <TextBox Text="{Binding NewFault, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}" />
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="{Binding FaultError}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap" />
+                <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,4,0,0"
+                           Text="kind[=value][,unit=N][,fc=N][,address=A-B][,every=N][,percent=P][,times=N]&#x0a;Kinds: exception=CODE, delay=MS, drop, twice, crc, wrong-unit, byte-count, truncate[=N], gap[=MS], mbap-length[=N], tid, close." />
+                <ListBox ItemsSource="{Binding Faults}" FontFamily="{StaticResource Mono}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="✕" MinWidth="0" Padding="5,0" Margin="8,0,0,0"
+                                        Command="{Binding DataContext.RemoveFaultCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}" />
+                                <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Grid>
+
+        <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+
+        <DockPanel Grid.Row="3">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                <TextBlock Text="Requests" Style="{StaticResource SectionTitle}" Margin="0,4,12,4" />
+                <CheckBox Content="Record" IsChecked="{Binding LogActivity}" />
+                <Button Content="Clear" Command="{Binding ClearActivityCommand}" />
+            </StackPanel>
+            <ListBox ItemsSource="{Binding Activity}" Style="{StaticResource LogList}" />
+        </DockPanel>
+    </Grid>
+</UserControl>

@@ -1,0 +1,28 @@
+﻿using System.ComponentModel;
+using System.Windows;
+using ModbusToolBox.App.ViewModels;
+
+namespace ModbusToolBox.App;
+
+public partial class MainWindow : Window
+{
+    private readonly MainViewModel _vm;
+    private bool _closing;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _vm = new MainViewModel(new WpfDispatcher(Dispatcher));
+        DataContext = _vm;
+    }
+
+    protected override async void OnClosing(CancelEventArgs e)
+    {
+        if (_closing) return;
+        // Stop polling and close ports/listeners before the window goes away.
+        e.Cancel = true;
+        _closing = true;
+        await _vm.DisposeAsync();
+        Close();
+    }
+}
