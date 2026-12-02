@@ -1,0 +1,180 @@
+<UserControl x:Class="ModbusToolBox.App.Views.MonitorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:ModbusToolBox.App.ViewModels"
+             xmlns:views="clr-namespace:ModbusToolBox.App.Views">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="5" />
+            <RowDefinition Height="230" />
+        </Grid.RowDefinitions>
+
+        <!-- Source -->
+        <Border Style="{StaticResource Panel}">
+            <StackPanel>
+                <Border IsEnabled="{Binding IsStopped}">
+                    <StackPanel>
+                        <WrapPanel>
+                            <Label Content="Source" />
+                            <ComboBox ItemsSource="{x:Static vm:MonitorViewModel.Modes}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                      SelectedValue="{Binding Mode}" Width="230" />
+                            <Label Content="Reply timeout (ms)" />
+                            <TextBox Text="{Binding ReplyTimeoutMs}" Width="60" />
+                        </WrapPanel>
+
+                        <!-- Serial sniffing -->
+                        <StackPanel Margin="0,4,0,0" Visibility="{Binding IsSerialMode, Converter={StaticResource BoolToVisibility}}">
+                            <views:LinkSettingsView DataContext="{Binding SerialLink}" />
+                            <CheckBox Content="Check t1.5 / t3.5 timing [MB-SL] (only with a low-latency interface; USB adapters deliver bytes in bursts)"
+                                      IsChecked="{Binding StrictTiming}" Margin="4,4,0,0" />
+                        </StackPanel>
+
+                        <!-- Npcap capture -->
+                        <WrapPanel Margin="0,4,0,0" Visibility="{Binding IsCaptureMode, Converter={StaticResource BoolToVisibility}}">
+                            <Label Content="Interface" />
+                            <ComboBox ItemsSource="{Binding Interfaces}" SelectedItem="{Binding SelectedInterface}" Width="420" />
+                            <Button Content="↻" MinWidth="0" Padding="6,1" ToolTip="Refresh interface list" Command="{Binding RefreshInterfacesCommand}" />
+                            <Label Content="Modbus ports" />
+                            <TextBox Text="{Binding ServerPorts, UpdateSourceTrigger=PropertyChanged}" Width="90" ToolTip="Server ports to treat as Modbus/TCP, e.g. 502 or 502, 1502" />
+                            <TextBlock Text="{Binding CaptureStatus}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="8,0,0,0" />
+                        </WrapPanel>
+
+                        <!-- Proxy -->
+                        <Grid Margin="0,4,0,0" Visibility="{Binding IsProxyMode, Converter={StaticResource BoolToVisibility}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="360" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Label Content="Masters connect to" FontWeight="SemiBold" />
+                            <views:LinkSettingsView Grid.Column="1" DataContext="{Binding ProxyListen}" />
+                            <Label Grid.Row="1" Content="Forward to device" FontWeight="SemiBold" />
+                            <views:LinkSettingsView Grid.Row="1" Grid.Column="1" DataContext="{Binding ProxyTarget}" />
+                            <DockPanel Grid.Column="2" Grid.RowSpan="2" Margin="8,0,0,0">
+                                <DockPanel DockPanel.Dock="Top">
+                                    <Label DockPanel.Dock="Left" Content="Fault" />
+                                    <Button DockPanel.Dock="Right" Content="Add" Command="{Binding AddFaultCommand}" />
+                                    <TextBox Text="{Binding NewFault, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"
+                                             ToolTip="Same rules as the simulator, applied to the device's replies: exception=CODE, delay=MS, drop, crc, …" />
+                                </DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="{Binding FaultError}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap" />
+                                <ItemsControl ItemsSource="{Binding Faults}" FontFamily="{StaticResource Mono}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right" Content="✕" MinWidth="0" Padding="5,0" Margin="8,0,0,0"
+                                                        Command="{Binding DataContext.RemoveFaultCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}" />
+                                                <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DockPanel>
+                        </Grid>
+
+                        <!-- File -->
+                        <WrapPanel Margin="0,4,0,0" Visibility="{Binding IsFileMode, Converter={StaticResource BoolToVisibility}}">
+                            <Label Content="File" />
+                            <TextBox Text="{Binding FilePath, UpdateSourceTrigger=PropertyChanged}" Width="460" />
+                            <Button Content="Browse…" Click="BrowseCapture" />
+                            <Label Content="Modbus ports" />
+                            <TextBox Text="{Binding ServerPorts, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+                <WrapPanel Margin="0,6,0,0">
+                    <Button Content="Start" Command="{Binding StartCommand}" IsEnabled="{Binding IsStopped}" FontWeight="SemiBold" />
+                    <Button Content="Stop" Command="{Binding StopCommand}" IsEnabled="{Binding IsRunning}" />
+                    <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" MaxWidth="900" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Records -->
+        <DockPanel Grid.Row="1" Margin="0,4,0,0">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <CheckBox Content="Problems only" IsChecked="{Binding ProblemsOnly}" />
+                    <CheckBox Content="Follow" IsChecked="{Binding AutoScroll}" />
+                    <Button Content="Save…" Click="SaveRecords" ToolTip="PCAPNG for Wireshark, CSV for spreadsheets, or JSON lines" />
+                    <Button Content="Clear" Command="{Binding ClearCommand}" />
+                </StackPanel>
+                <TextBlock Text="Traffic" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <TextBlock Text="{Binding Statistics}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <DataGrid x:Name="RecordsGrid" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" IsReadOnly="True"
+                      FontFamily="{StaticResource Mono}" EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="55" />
+                    <DataGridTextColumn Header="Time" Binding="{Binding Time}" Width="115" />
+                    <DataGridTextColumn Header="" Binding="{Binding Direction}" Width="24" />
+                    <DataGridTextColumn Header="Link" Binding="{Binding Link}" Width="210" />
+                    <DataGridTextColumn Header="Unit" Binding="{Binding Unit}" Width="40" />
+                    <DataGridTextColumn Header="FC" Binding="{Binding Function}" Width="32" />
+                    <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="2*" />
+                    <DataGridTextColumn Header="Pair" Binding="{Binding Pair}" Width="50" />
+                    <DataGridTextColumn Header="Reply" Binding="{Binding Reply}" Width="80" />
+                    <DataGridTextColumn Header="Issues" Binding="{Binding Issues}" Width="*" Foreground="{StaticResource ErrorBrush}" />
+                </DataGrid.Columns>
+                <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsEvent}" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding HasProblem}" Value="True">
+                                <Setter Property="Background" Value="#FBE3E1" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGrid.RowStyle>
+            </DataGrid>
+        </DockPanel>
+
+        <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+
+        <!-- Detail -->
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="420" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Selected record" Style="{StaticResource SectionTitle}" Margin="0,4,0,4" />
+                <TextBox Text="{Binding Detail, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                         Style="{StaticResource MonoBox}" VerticalContentAlignment="Top" />
+            </DockPanel>
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
+            <DockPanel Grid.Column="2">
+                <TextBlock DockPanel.Dock="Top" Text="Fields" Style="{StaticResource SectionTitle}" Margin="0,4,0,4" />
+                <DataGrid ItemsSource="{Binding Fields}" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Offset" Binding="{Binding Offset}" Width="50" />
+                        <DataGridTextColumn Header="Bytes" Binding="{Binding Raw}" Width="120" FontFamily="{StaticResource Mono}" />
+                        <DataGridTextColumn Header="Field" Binding="{Binding Name}" Width="200" />
+                        <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*" FontFamily="{StaticResource Mono}" />
+                        <DataGridTextColumn Header="Spec" Binding="{Binding SpecRef}" Width="110" Foreground="{StaticResource MutedBrush}" />
+                    </DataGrid.Columns>
+                    <DataGrid.RowStyle>
+                        <Style TargetType="DataGridRow">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsError}" Value="True">
+                                    <Setter Property="Background" Value="#FBE3E1" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.RowStyle>
+                </DataGrid>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</UserControl>

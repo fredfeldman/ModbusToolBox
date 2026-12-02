@@ -1,3 +1,4 @@
+using System.IO;
 using ModbusToolBox.App.ViewModels;
 using ModbusToolBox.Engine;
 using ModbusToolBox.Engine.Simulation;
@@ -213,6 +214,74 @@ public sealed class ViewModelTests : IAsyncLifetime
         Assert.Contains(conv.Rows, r => r is { Format: ValueFormat.F32, Order: WordOrder.WordSwap } && r.Value == "123.456001");
         conv.RegistersInput = "xyz";
         Assert.NotEmpty(conv.Error);
+    }
+
+    [Fact]
+    public async Task Monitor_proxy_sits_between_master_and_simulator_then_saves_and_reopens()
+    {
+        var sim = _vm.Simulator;
+        var mon = _vm.Monitor;
+        mon.Mode = MonitorMode.Proxy;
+        mon.ProxyListen.Host = "127.0.0.1";
+        mon.ProxyListen.Port = 0;
+        mon.ProxyTarget.Host = "127.0.0.1";
+        mon.ProxyTarget.Port = sim.ListeningPort!.Value;
+        mon.NewFault = "exception=2,unit=2";
+        mon.AddFault();
+        await mon.StartAsync();
+        Assert.True(mon.IsRunning, mon.Status);
+
+        var master = _vm.Master;
+        master.Link.Port = mon.ListeningPort!.Value;
+        master.Groups[0].IntervalMs = 50;
+        master.AddGroup();
+        master.Groups[1].UnitId = 2;
+        master.Groups[1].IntervalMs = 50;
+        await master.ConnectAsync();
+        await WaitFor(() => Locked(() => master.Groups[1].Status.Contains("IllegalDataAddress") && mon.RecordCount >= 8), "traffic through the proxy");
+        await master.DisconnectAsync();
+        await mon.StopAsync();
+
+        Assert.False(mon.IsRunning);
+        Assert.Contains("frames", mon.Statistics);
+        Assert.Contains(mon.Rows, r => r.Link == "proxy (fault) → master");
+
+        // Problems-only shows just the faulted exchanges.
+        var all = mon.Rows.Count;
+        mon.ProblemsOnly = true;
+        Assert.InRange(mon.Rows.Count, 1, all - 1);
+        Assert.All(mon.Rows, r => Assert.True(r.HasProblem));
+        mon.ProblemsOnly = false;
+        Assert.Equal(all, mon.Rows.Count);
+
+        // Selecting a reply shows its pairing and the dissected fields.
+        mon.SelectedRow = mon.Rows.First(r => r.Record.IsResponse && !r.Record.IsException);
+        Assert.Contains("Reply to #", mon.Detail);
+        Assert.Contains(mon.Fields, f => f.Name.StartsWith("Transaction"));
+
+        var path = Path.Combine(Path.GetTempPath(), $"mbtb-app-{Guid.NewGuid():N}.pcapng");
+        try
+        {
+            Assert.Contains("(PCAPNG)", mon.Save(path));
+            var frames = mon.Rows.Count(r => r.Record.Kind == Engine.Monitoring.MonitorRecordKind.Frame);
+            mon.Clear();
+            Assert.Empty(mon.Rows);
+
+            mon.Mode = MonitorMode.File;
+            await mon.OpenFileAsync(path);
+            Assert.Equal(frames, mon.Rows.Count(r => r.Record.Kind == Engine.Monitoring.MonitorRecordKind.Frame));
+            Assert.Contains("Modbus", mon.Status);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        mon.Mode = MonitorMode.Proxy;
+        mon.ProxyTarget.Kind = LinkKind.Udp;
+        await mon.StartAsync();
+        Assert.StartsWith("Start failed", mon.Status);
+        Assert.False(mon.IsRunning);
     }
 
     [Fact]

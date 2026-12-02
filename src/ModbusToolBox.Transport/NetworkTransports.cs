@@ -2,6 +2,14 @@ using System.Net.Sockets;
 
 namespace ModbusToolBox.Transport;
 
+internal static class Endpoints
+{
+    /// <summary>Dual-mode sockets report IPv4 peers as ::ffff:a.b.c.d; show them as plain IPv4.</summary>
+    public static System.Net.IPEndPoint? Normalize(System.Net.EndPoint? endPoint) => endPoint is System.Net.IPEndPoint ip
+        ? ip.Address.IsIPv4MappedToIPv6 ? new System.Net.IPEndPoint(ip.Address.MapToIPv4(), ip.Port) : ip
+        : null;
+}
+
 /// <summary>
 /// TCP client link. Carries Modbus TCP (MBAP) on port 502 [MB-TCP], or raw RTU/ASCII frames
 /// for serial-to-Ethernet converters ("RTU over TCP", not standardised).
@@ -28,6 +36,10 @@ public sealed class TcpTransport : ChannelTransport
     public override string Description => $"TCP {_host}:{_port}";
     public override bool IsOpen => _client?.Connected == true && _readLoop is { IsCompleted: false };
 
+    /// <summary>The connection's endpoints once open.</summary>
+    public System.Net.IPEndPoint? LocalEndPoint { get; private set; }
+    public System.Net.IPEndPoint? RemoteEndPoint { get; private set; }
+
     public override async Task OpenAsync(CancellationToken ct = default)
     {
         await CloseAsync().ConfigureAwait(false);
@@ -50,6 +62,8 @@ public sealed class TcpTransport : ChannelTransport
             throw;
         }
         _client = client;
+        LocalEndPoint = Endpoints.Normalize(client.Client.LocalEndPoint);
+        RemoteEndPoint = Endpoints.Normalize(client.Client.RemoteEndPoint);
         _stream = client.GetStream();
         _readCts = new CancellationTokenSource();
         _readLoop = ReadLoopAsync(_stream, _readCts.Token);
@@ -126,12 +140,18 @@ public sealed class TcpServerConnection : ChannelTransport
         _client = client;
         _client.NoDelay = true;
         Remote = client.Client.RemoteEndPoint?.ToString() ?? "?";
+        _remote = Endpoints.Normalize(client.Client.RemoteEndPoint);
+        _local = Endpoints.Normalize(client.Client.LocalEndPoint);
         ResetReceiveQueue();
         _stream = client.GetStream();
         _readLoop = ReadLoopAsync();
     }
 
     public string Remote { get; }
+    public System.Net.IPEndPoint? RemoteEndPoint => _remote;
+    public System.Net.IPEndPoint? LocalEndPoint => _local;
+    private readonly System.Net.IPEndPoint? _remote;
+    private readonly System.Net.IPEndPoint? _local;
     public override string Description => $"TCP client {Remote}";
     public override bool IsOpen => Volatile.Read(ref _closed) == 0 && !_readLoop.IsCompleted;
 

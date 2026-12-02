@@ -13,6 +13,11 @@ public enum RtuSplitMode
     Content,
     /// <summary>Split only on t3.5 silence, as [MB-SL] describes. Needs accurate timestamps.</summary>
     Timing,
+    /// <summary>
+    /// Split by content only: silences never end a frame. For timestamps that come in bursts (USB adapters deliver
+    /// one frame in pieces milliseconds apart). Timing, if given, still estimates when each frame started.
+    /// </summary>
+    ContentOnly,
 }
 
 /// <summary>Streaming RTU frame splitter for masters, slaves and bus monitors.</summary>
@@ -46,7 +51,7 @@ public sealed class RtuStreamParser : IFrameParser
         if (data.IsEmpty) return events;
 
         var chunkStartUs = _timing is null ? timestampUs : timestampUs - (long)_timing.TransmitTimeUs(data.Length);
-        if (_timing is not null && _haveLastByte && (_buffer.Count > 0 || _noise.Count > 0))
+        if (_timing is not null && _mode != RtuSplitMode.ContentOnly && _haveLastByte && (_buffer.Count > 0 || _noise.Count > 0))
         {
             var gap = chunkStartUs - _lastByteUs;
             if (gap >= _timing.T35Us)
@@ -60,7 +65,7 @@ public sealed class RtuStreamParser : IFrameParser
         _lastByteUs = timestampUs;
         _haveLastByte = true;
 
-        if (_mode == RtuSplitMode.Content)
+        if (_mode != RtuSplitMode.Timing)
         {
             Extract(events, final: false);
         }
@@ -77,7 +82,8 @@ public sealed class RtuStreamParser : IFrameParser
     public IReadOnlyList<FramingEvent> CheckIdle(long nowUs)
     {
         var events = new List<FramingEvent>();
-        if (_timing is not null && _haveLastByte && (_buffer.Count > 0 || _noise.Count > 0) && nowUs - _lastByteUs >= _timing.T35Us)
+        if (_timing is not null && _mode != RtuSplitMode.ContentOnly && _haveLastByte && (_buffer.Count > 0 || _noise.Count > 0) &&
+            nowUs - _lastByteUs >= _timing.T35Us)
             Finalize(events);
         return events;
     }
@@ -98,7 +104,7 @@ public sealed class RtuStreamParser : IFrameParser
 
     private void Finalize(List<FramingEvent> events)
     {
-        if (_mode == RtuSplitMode.Content)
+        if (_mode != RtuSplitMode.Timing)
         {
             Extract(events, final: true);
         }

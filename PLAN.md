@@ -7,8 +7,13 @@ against the specifications.
 Status: M1 (protocol + framing core), M2 (transports + `mbtb` CLI master), M3 (slave simulator +
 fault injection, `mbtb simulate` / `mbtb profile`) and M4 (WPF app: master with poll groups and an
 editable live grid, simulator with data view and fault list, frame decoder/builder with checksum and
-timing calculators, value converter) implemented, 265 tests passing. The app's view models are tested
-headless against the simulator over loopback TCP, and the app was driven by hand end to end over TCP.
+timing calculators, value converter) and M5 (bus monitor for serial taps, Npcap capture and capture files;
+proxy TCP↔TCP / serial↔serial / TCP↔RTU with fault injection; PCAPNG, CSV and JSON-lines export;
+`mbtb monitor` / `mbtb proxy`; Monitor tab in the app) implemented, 314 tests passing. The app's view
+models are tested headless against the simulator over loopback TCP, and the app was driven by hand end
+to end over TCP. RTU frame splitting is tested at 9600–115200 baud with exact byte times and with
+USB-style bursts; exported files are checked with tshark when Wireshark is installed. Npcap capture
+was tried live on the loopback adapter only.
 The simulator runs
 on the first version of the device-profile schema (§3.3), with the generic device as the default
 profile. Serial code paths are tested over an in-memory pipe; the serial port itself is still untried
@@ -247,7 +252,7 @@ simulator's data tables are just a "generic device" profile rather than a separa
 
 - **RTU timing on Windows:** USB-serial adapters buffer and add latency (often 1–16 ms), which breaks t3.5 frame splitting at high baud. Mitigation: set the FTDI latency timer to 1 ms where possible, fall back to CRC-validated splitting when gaps are unreliable, and show a "timing confidence" indicator.
 - **Passive serial sniffing** needs a receive-only RS-485 tap; document wiring and biasing ([TIA-485]).
-- **Npcap** is a separate install with its own license; make TCP capture optional (proxy mode works without it).
+- **Npcap** is a separate install with its own license; make TCP capture optional (proxy mode works without it). Done in M5: the tool loads `wpcap.dll` from the Npcap folder at run time and reports when it's missing.
 - **Emulation fidelity:** a profile is only as accurate as its source (vendor manual or a learned capture). Mark each profile with its source and how it was checked, and flag learned profiles as drafts until verified against the real device.
 - **Vendor names in profiles:** shipped profiles stay generic ("Generic 3-phase meter"); profiles of named vendor products are user-created and kept in the user's project, not the shipped library.
 - **Script hooks** run user C# code in-process; load only scripts from the user's own project and never from received files without asking.
@@ -259,6 +264,6 @@ simulator's data tables are just a "generic device" profile rather than a separa
 
 1. UI framework: WPF (recommended) vs. Avalonia if Linux/macOS is ever wanted.
 2. License for this project (Apache-2.0 would match the code nearby).
-3. Whether the PCAPNG serial wrapping should target Wireshark's existing dissector or a custom Lua dissector shipped with the tool.
+3. ~~Whether the PCAPNG serial wrapping should target Wireshark's existing dissector or a custom Lua dissector.~~ Decided in M5: Wireshark's built-in dissectors through exported PDUs (link type 252): serial frames go to `mbrtu` (ASCII frames as their RTU equivalent, original text in the packet comment), TCP to `mbtcp` with the server port written as 502. No Lua needed. Raw captures on another port need Preferences › Protocols › Modbus/TCP port (tshark `-o mbtcp.tcp.port:N`); the export adds a comment saying so.
 4. Which device types to include first in the shipped profile library.
 5. Whether emulation scripting is C# (recommended) or a sandboxed language such as Lua, if profiles will be shared between users.

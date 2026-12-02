@@ -105,6 +105,12 @@ internal sealed class ConnectionOptions
             "ascii" => FramingMode.Ascii,
             _ => throw new UsageException("MBAP (tcp) framing isn't used on serial lines; choose rtu or ascii."),
         };
+        return (GetSerialSettings(r, portName, framing), framing);
+    }
+
+    /// <summary>Serial settings for a given framing (ASCII defaults to 7 data bits).</summary>
+    public SerialSettings GetSerialSettings(ParseResult r, string portName, FramingMode framing)
+    {
         var parity = r.GetValue(ParityOpt) switch { "none" => Parity.None, "odd" => Parity.Odd, _ => Parity.Even };
         var dataBits = r.GetValue(DataBits) ?? (framing == FramingMode.Ascii ? 7 : 8);
         var stopBits = (r.GetValue(StopBits) ?? (parity == Parity.None ? 2 : 1)) switch
@@ -113,7 +119,7 @@ internal sealed class ConnectionOptions
             2 => System.IO.Ports.StopBits.Two,
             var s => throw new UsageException($"--stop-bits {s} must be 1 or 2."),
         };
-        return (new SerialSettings(portName, r.GetValue(Baud), parity, dataBits, stopBits), framing);
+        return new SerialSettings(portName, r.GetValue(Baud), parity, dataBits, stopBits);
     }
 
     public static FramingMode NetworkFraming(string? text) => text switch

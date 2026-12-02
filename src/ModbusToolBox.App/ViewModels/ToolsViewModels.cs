@@ -275,16 +275,19 @@ public sealed class MainViewModel : IAsyncDisposable
         Simulator = new SimulatorViewModel(ui);
         FrameTools = new FrameToolsViewModel(Master);
         Converter = new ConverterViewModel();
+        Monitor = new MonitorViewModel(ui);
     }
 
     public MasterViewModel Master { get; }
     public SimulatorViewModel Simulator { get; }
+    public MonitorViewModel Monitor { get; }
     public FrameToolsViewModel FrameTools { get; }
     public ConverterViewModel Converter { get; }
 
     public async ValueTask DisposeAsync()
     {
         await Master.DisposeAsync();
+        await Monitor.DisposeAsync();
         await Simulator.DisposeAsync();
     }
 }

@@ -33,6 +33,8 @@ public static class CliApp
         root.Add(BuildPorts(output));
         root.Add(SimulateCommand.Build(output));
         root.Add(SimulateCommand.BuildProfile(output));
+        root.Add(MonitorCommand.BuildMonitor(output));
+        root.Add(MonitorCommand.BuildProxy(output));
         return root;
     }
 
