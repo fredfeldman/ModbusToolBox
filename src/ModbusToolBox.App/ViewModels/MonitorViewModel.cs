@@ -5,6 +5,7 @@ using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ModbusToolBox.Engine;
+using ModbusToolBox.Engine.Discovery;
 using ModbusToolBox.Engine.Monitoring;
 using ModbusToolBox.Engine.Simulation;
 using ModbusToolBox.Framing;
@@ -13,7 +14,7 @@ using ModbusToolBox.Transport.Capture;
 
 namespace ModbusToolBox.App.ViewModels;
 
-public enum MonitorMode { Serial, Capture, Proxy, File }
+public enum MonitorMode { Serial, Capture, Proxy, Gateway, File }
 
 /// <summary>One line in the monitor grid. Pairing and issues can change after the record is first shown.</summary>
 public sealed class MonitorRow(MonitorRecord record) : ObservableObject
@@ -68,15 +69,17 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
         new("Serial line (receive-only tap)", MonitorMode.Serial),
         new("Modbus/TCP capture (Npcap)", MonitorMode.Capture),
         new("Proxy (man in the middle)", MonitorMode.Proxy),
+        new("Gateway (Modbus/TCP → serial)", MonitorMode.Gateway),
         new("Capture file", MonitorMode.File),
     ];
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsSerialMode), nameof(IsCaptureMode), nameof(IsProxyMode), nameof(IsFileMode))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsSerialMode), nameof(IsCaptureMode), nameof(IsProxyMode), nameof(IsGatewayMode), nameof(IsFileMode))]
     private MonitorMode _mode = MonitorMode.Proxy;
 
     public bool IsSerialMode => Mode == MonitorMode.Serial;
     public bool IsCaptureMode => Mode == MonitorMode.Capture;
-    public bool IsProxyMode => Mode == MonitorMode.Proxy;
+    public bool IsProxyMode => Mode is MonitorMode.Proxy or MonitorMode.Gateway;
+    public bool IsGatewayMode => Mode == MonitorMode.Gateway;
     public bool IsFileMode => Mode == MonitorMode.File;
 
     public LinkSettingsViewModel SerialLink { get; } = new();
@@ -84,6 +87,7 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
     public LinkSettingsViewModel ProxyTarget { get; } = new();
 
     [ObservableProperty] private bool _strictTiming;
+    [ObservableProperty] private string _gatewayUnits = "1-247";
     [ObservableProperty] private string _serverPorts = "502";
     [ObservableProperty] private int _replyTimeoutMs = 1000;
     [ObservableProperty] private string? _filePath;
@@ -233,9 +237,9 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
                     break;
                 }
 
-                case MonitorMode.Proxy:
+                case MonitorMode.Proxy or MonitorMode.Gateway:
                 {
-                    var monitor = Attach(new BusMonitor(new MonitorOptions { ReplyTimeout = timeout }));
+                    var monitor = Attach(new BusMonitor(new MonitorOptions { ReplyTimeout = timeout + TimeSpan.FromMilliseconds(500) }));
                     _proxy = new ModbusProxy(monitor) { ResponseTimeout = timeout };
                     foreach (var f in Faults) _proxy.Faults.Add(f);
                     var target = ProxyTarget.Kind switch
@@ -244,6 +248,17 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
                         LinkKind.Serial => Engine.Monitoring.ProxyTarget.Serial(ProxyTarget.ToSerialSettings(), ProxyTarget.Framing),
                         _ => throw new InvalidOperationException("The proxy forwards to a TCP device or a serial line, not UDP."),
                     };
+                    if (Mode == MonitorMode.Gateway)
+                    {
+                        if (ProxyListen.Kind != LinkKind.Tcp) throw new InvalidOperationException("The gateway accepts Modbus/TCP masters: choose TCP on the master side.");
+                        var units = UnitScanner.ParseUnits(GatewayUnits);
+                        if (units[^1] - units[0] + 1 != units.Count) throw new FormatException("Gateway units: give one range, e.g. 1-247.");
+                        _proxyEndpoint = _proxy.StartGateway(new IPEndPoint(ParseAddress(ProxyListen.Host), ProxyListen.Port),
+                            [new GatewayRoute(units[0], units[^1], target)], ProxyListen.Framing);
+                        ListeningPort = _proxyEndpoint.LocalEndPoint?.Port;
+                        Status = $"{_proxyEndpoint.Description}. Other Unit IDs get exception 0A; silent devices 0B.";
+                        break;
+                    }
                     _proxyEndpoint = ProxyListen.Kind switch
                     {
                         LinkKind.Tcp => _proxy.StartTcp(new IPEndPoint(ParseAddress(ProxyListen.Host), ProxyListen.Port), target, ProxyListen.Framing),

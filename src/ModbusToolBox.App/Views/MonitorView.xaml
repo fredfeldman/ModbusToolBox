@@ -51,12 +51,20 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Label Content="Masters connect to" FontWeight="SemiBold" />
                             <views:LinkSettingsView Grid.Column="1" DataContext="{Binding ProxyListen}" />
                             <Label Grid.Row="1" Content="Forward to device" FontWeight="SemiBold" />
                             <views:LinkSettingsView Grid.Row="1" Grid.Column="1" DataContext="{Binding ProxyTarget}" />
-                            <DockPanel Grid.Column="2" Grid.RowSpan="2" Margin="8,0,0,0">
+                            <Label Grid.Row="2" Content="Unit IDs routed" FontWeight="SemiBold"
+                                   Visibility="{Binding IsGatewayMode, Converter={StaticResource BoolToVisibility}}" />
+                            <WrapPanel Grid.Row="2" Grid.Column="1" Visibility="{Binding IsGatewayMode, Converter={StaticResource BoolToVisibility}}">
+                                <TextBox Text="{Binding GatewayUnits, UpdateSourceTrigger=PropertyChanged}" Width="90" ToolTip="One range, e.g. 1-247" />
+                                <TextBlock Text="Requests for other Unit IDs get exception 0A; a silent device gets 0B [MB-AP §7]." VerticalAlignment="Center"
+                                           Margin="8,0,0,0" Foreground="{StaticResource MutedBrush}" />
+                            </WrapPanel>
+                            <DockPanel Grid.Column="2" Grid.RowSpan="3" Margin="8,0,0,0">
                                 <DockPanel DockPanel.Dock="Top">
                                     <Label DockPanel.Dock="Left" Content="Fault" />
                                     <Button DockPanel.Dock="Right" Content="Add" Command="{Binding AddFaultCommand}" />

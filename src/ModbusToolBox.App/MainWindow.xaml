@@ -11,6 +11,9 @@
         <TabItem Header="  Simulator  ">
             <views:SimulatorView DataContext="{Binding Simulator}" />
         </TabItem>
+        <TabItem Header="  Discovery  ">
+            <views:DiscoveryView DataContext="{Binding Discovery}" />
+        </TabItem>
         <TabItem Header="  Monitor  ">
             <views:MonitorView DataContext="{Binding Monitor}" />
         </TabItem>

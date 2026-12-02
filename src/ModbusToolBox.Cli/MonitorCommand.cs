@@ -293,6 +293,80 @@ internal static class MonitorCommand
         return cmd;
     }
 
+    // ---------------- gateway ----------------
+
+    public static Command BuildGateway(TextWriter output)
+    {
+        var conn = new ConnectionOptions();
+        var listen = new Option<string>("--listen") { Description = "Accept Modbus/TCP masters on [address:]port.", DefaultValueFactory = _ => "502" };
+        var routes = new Option<string[]>("--route", "-r")
+        {
+            Description = "UNITS=TARGET, repeatable: e.g. 1-10=COM3 or 20=192.168.1.50:502. Serial targets use --baud/--parity/... and --to-framing; " +
+                          "TCP targets use MBAP. Unit IDs without a route get exception 0A.",
+        };
+        var toFraming = new Option<string>("--to-framing") { Description = "rtu or ascii on serial routes.", DefaultValueFactory = _ => "rtu" };
+        toFraming.AcceptOnlyFromAmong("rtu", "ascii");
+        var timeout = new Option<int>("--timeout") { Description = "Wait this many ms for the device; then answer exception 0B.", DefaultValueFactory = _ => 1000 };
+        var outputs = new OutputOptions();
+
+        var cmd = new Command("gateway", "Modbus TCP → RTU/ASCII gateway with Unit ID routing [MB-TCP]: answers exception 0A for unknown Unit IDs and 0B when the device stays silent.");
+        foreach (var o in new Option[] { listen, routes, toFraming, conn.Baud, conn.ParityOpt, conn.DataBits, conn.StopBits, timeout })
+            cmd.Add(o);
+        outputs.AddTo(cmd);
+
+        cmd.SetAction((r, ct) => CliApp.Guard(output, async () =>
+        {
+            var serialFraming = r.GetValue(toFraming) == "ascii" ? FramingMode.Ascii : FramingMode.Rtu;
+            var list = new List<GatewayRoute>();
+            foreach (var text in r.GetValue(routes) ?? [])
+                list.Add(ParseRoute(text, t => ProxyTarget.Serial(conn.GetSerialSettings(r, t, serialFraming), serialFraming)));
+            if (list.Count == 0) throw new UsageException("Give at least one --route, e.g. --route 1-247=COM3.");
+
+            var responseTimeout = TimeSpan.FromMilliseconds(Math.Max(1, r.GetValue(timeout)));
+            var monitor = new BusMonitor(new MonitorOptions { ReplyTimeout = responseTimeout + TimeSpan.FromMilliseconds(500) });
+            outputs.Attach(r, monitor, output);
+            var gateway = new ModbusProxy(monitor) { ResponseTimeout = responseTimeout };
+            SimulatorEndpoint endpoint;
+            try
+            {
+                endpoint = gateway.StartGateway(SimulateCommand.ParseListen(r.GetValue(listen)!), list);
+            }
+            catch (System.Net.Sockets.SocketException ex)
+            {
+                throw new UsageException($"Can't listen: {ex.Message}");
+            }
+            await using (endpoint)
+            {
+                output.WriteLine($"{endpoint.Description}. Press Ctrl+C to stop.");
+                await outputs.RunAndReportAsync(r, monitor, () => [], endpoint.Completion, output, ct);
+            }
+            monitor.Flush(CaptureClock.NowUs);
+            return outputs.Finish(r, monitor, [], output);
+        }));
+        return cmd;
+    }
+
+    /// <summary>"1-10=COM3", "20=192.168.1.50:502".</summary>
+    internal static GatewayRoute ParseRoute(string text, Func<string, ProxyTarget> serial)
+    {
+        var eq = text.IndexOf('=');
+        if (eq <= 0 || eq == text.Length - 1) throw new UsageException($"--route '{text}': use UNITS=TARGET, e.g. 1-10=COM3.");
+        IReadOnlyList<byte> units;
+        try { units = Engine.Discovery.UnitScanner.ParseUnits(text[..eq]); }
+        catch (FormatException ex) { throw new UsageException($"--route '{text}': {ex.Message}"); }
+        if (units[^1] - units[0] + 1 != units.Count) throw new UsageException($"--route '{text}': give one range per route.");
+        var target = text[(eq + 1)..].Trim();
+        var isSerial = target.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || target.StartsWith("/dev/", StringComparison.Ordinal);
+        ProxyTarget t;
+        if (isSerial) t = serial(target);
+        else
+        {
+            var (host, port) = ConnectionOptions.ParseHostPort(target);
+            t = ProxyTarget.Tcp(host, port);
+        }
+        return new GatewayRoute(units[0], units[^1], t);
+    }
+
     private static FramingMode Framing(string? text, bool network) => text switch
     {
         "tcp" => FramingMode.Tcp,

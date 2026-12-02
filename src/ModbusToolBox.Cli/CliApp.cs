@@ -35,6 +35,11 @@ public static class CliApp
         root.Add(SimulateCommand.BuildProfile(output));
         root.Add(MonitorCommand.BuildMonitor(output));
         root.Add(MonitorCommand.BuildProxy(output));
+        root.Add(MonitorCommand.BuildGateway(output));
+        root.Add(DiscoveryCommand.BuildScan(output));
+        root.Add(DiscoveryCommand.BuildDetect(output));
+        root.Add(DiscoveryCommand.BuildSweep(output));
+        root.Add(DiscoveryCommand.BuildProbe(output));
         return root;
     }
 

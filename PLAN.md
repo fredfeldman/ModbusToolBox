@@ -9,7 +9,11 @@ fault injection, `mbtb simulate` / `mbtb profile`) and M4 (WPF app: master with 
 editable live grid, simulator with data view and fault list, frame decoder/builder with checksum and
 timing calculators, value converter) and M5 (bus monitor for serial taps, Npcap capture and capture files;
 proxy TCP↔TCP / serial↔serial / TCP↔RTU with fault injection; PCAPNG, CSV and JSON-lines export;
-`mbtb monitor` / `mbtb proxy`; Monitor tab in the app) implemented, 314 tests passing. The app's view
+`mbtb monitor` / `mbtb proxy`; Monitor tab in the app) and M6 (unit scan, serial auto-detect, subnet
+sweep, per-device FC/range/identity probe that never writes, TCP→serial gateway with 0A/0B;
+`mbtb scan` / `detect` / `sweep` / `probe` / `gateway`; Discovery tab and Gateway monitor source in the
+app) implemented, 356 tests passing. Serial auto-detect is tested against a simulated mismatched line
+only, not yet on real RS-485 hardware. The app's view
 models are tested headless against the simulator over loopback TCP, and the app was driven by hand end
 to end over TCP. RTU frame splitting is tested at 9600–115200 baud with exact byte times and with
 USB-style bursts; exported files are checked with tshark when Wireshark is installed. Npcap capture
@@ -160,12 +164,14 @@ tested before the real hardware is on the bench, and field problems can be repro
 
 ### 3.5 Gateway
 - Modbus TCP → RTU/ASCII gateway following [MB-TCP]'s Unit-ID routing, with exceptions 0A/0B when the serial side fails. Useful for reproducing gateway problems without the customer's hardware.
+- Done in M6: `mbtb gateway --route 1-10=COM3 --route 20-30=host:502` and the Monitor tab's Gateway source. Every exchange is recorded like the proxy; unrouted Unit IDs and links that won't open get 0A, a silent device gets 0B [MB-AP §7].
 
 ### 3.6 Device discovery
 - Scan slave IDs 1–247 [MB-SL] on serial, or Unit IDs on TCP.
 - **Serial settings auto-detect:** cycle baud rates (1200–115200 and custom), parity (even/odd/none, with 2 stop bits for none per [MB-SL]) and RTU vs. ASCII (7E1 is the common ASCII setting) until a valid reply arrives.
 - TCP subnet sweep for port 502 / 802.
 - Per device: which FCs are supported (exception 01 vs. a real reply), readable address ranges (binary search on exception 02), FC43/14 device identity, FC17 server ID.
+- Done in M6: the probe never writes. Write codes are tested with requests a device must reject with exception 03 (FC05 value 0x1234, FC0F/10/15/17 with a zero count); FC06 and FC16 can't be tested that way and are reported as "not tried". Range search reads a grid (default stride 100), confirms runs with block reads, binary-searches the edges and the largest accepted quantity, within a request budget per table. Port 802 is reported as TLS and not probed until M9.
 
 ### 3.7 Frame & data tools
 - Frame builder: build a PDU, get the RTU/ASCII/TCP ADU with CRC/LRC/MBAP filled in; send it raw.

@@ -1,6 +1,7 @@
 using System.IO;
 using ModbusToolBox.App.ViewModels;
 using ModbusToolBox.Engine;
+using ModbusToolBox.Engine.Discovery;
 using ModbusToolBox.Engine.Simulation;
 using ModbusToolBox.Framing;
 using ModbusToolBox.Protocol;
@@ -282,6 +283,69 @@ public sealed class ViewModelTests : IAsyncLifetime
         await mon.StartAsync();
         Assert.StartsWith("Start failed", mon.Status);
         Assert.False(mon.IsRunning);
+    }
+
+    [Fact]
+    public async Task Discovery_scans_the_simulator_then_probes_the_selected_unit()
+    {
+        var disc = _vm.Discovery;
+        disc.Mode = DiscoveryMode.Scan;
+        disc.Link.Host = "127.0.0.1";
+        disc.Link.Port = _vm.Simulator.ListeningPort!.Value;
+        disc.Units = "1-4";
+        disc.TimeoutMs = 200;
+        await disc.StartAsync();
+
+        Assert.False(disc.IsRunning);
+        Assert.Equal([1, 2], Locked(() => disc.Results.Where(r => r.Found).Select(r => (int)r.Unit!.Value).ToList()));
+        Assert.Contains("2", disc.Status);
+
+        disc.SelectedRow = Locked(() => disc.Results.First(r => r.Found && r.Unit == 2));
+        disc.ProbeRange = "0-999";
+        await disc.ProbeSelectedAsync();
+        Assert.Equal(DiscoveryMode.Probe, disc.Mode);
+        Assert.Equal(2, disc.ProbeUnit);
+        Assert.Contains("Function codes:", disc.Report);
+
+        disc.Mode = DiscoveryMode.Scan;
+        disc.Units = "nonsense";
+        await disc.StartAsync();
+        Assert.StartsWith("Failed", disc.Status);
+    }
+
+    [Fact]
+    public async Task Monitor_gateway_routes_units_and_answers_0A_for_the_rest()
+    {
+        var mon = _vm.Monitor;
+        mon.Mode = MonitorMode.Gateway;
+        Assert.True(mon.IsProxyMode);
+        Assert.True(mon.IsGatewayMode);
+        mon.ProxyListen.Host = "127.0.0.1";
+        mon.ProxyListen.Port = 0;
+        mon.ProxyTarget.Host = "127.0.0.1";
+        mon.ProxyTarget.Port = _vm.Simulator.ListeningPort!.Value;
+        mon.GatewayUnits = "1";
+        await mon.StartAsync();
+        Assert.True(mon.IsRunning, mon.Status);
+        Assert.Contains("Gateway", mon.Status);
+
+        var master = _vm.Master;
+        master.Link.Port = mon.ListeningPort!.Value;
+        master.Groups[0].IntervalMs = 50;
+        master.AddGroup();
+        master.Groups[1].UnitId = 2;
+        master.Groups[1].IntervalMs = 50;
+        await master.ConnectAsync();
+        await WaitFor(() => Locked(() => master.Groups[0].Status.StartsWith("OK")
+                                         && master.Groups[1].Status.Contains("GatewayPathUnavailable")), "routed and unrouted replies");
+        await master.DisconnectAsync();
+        await mon.StopAsync();
+        Assert.Contains(mon.Rows, r => r.Link == "gateway → master");
+
+        mon.GatewayUnits = "1,5";
+        await mon.StartAsync();
+        Assert.False(mon.IsRunning);
+        Assert.StartsWith("Start failed", mon.Status);
     }
 
     [Fact]

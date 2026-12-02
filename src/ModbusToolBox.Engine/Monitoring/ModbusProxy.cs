@@ -20,6 +20,14 @@ public sealed record ProxyTarget(Func<IModbusTransport> Create, FramingMode Fram
         new(() => new SerialTransport(settings), framing, SerialTiming.ForBaudRate(settings.BaudRate, settings.BitsPerCharacter), Shared: true);
 }
 
+/// <summary>Gateway routing: requests for Unit IDs <paramref name="First"/>–<paramref name="Last"/> go to <paramref name="Target"/> [MB-TCP].</summary>
+public sealed record GatewayRoute(byte First, byte Last, ProxyTarget Target)
+{
+    public bool Contains(byte unit) => unit >= First && unit <= Last;
+
+    public override string ToString() => $"{(First == Last ? $"{First}" : $"{First}-{Last}")} → {Target.Create().Description} ({Target.Framing})";
+}
+
 /// <summary>
 /// Man-in-the-middle proxy (PLAN.md §3.4): sits between a master and a slave (TCP↔TCP, serial↔serial,
 /// TCP↔RTU), forwards every request, logs both sides into a <see cref="BusMonitor"/>, and can inject the
@@ -40,8 +48,41 @@ public sealed class ModbusProxy(BusMonitor monitor)
     /// <summary>Wait after forwarding a serial broadcast before the next request [MB-SL].</summary>
     public TimeSpan BroadcastTurnaround { get; set; } = TimeSpan.FromMilliseconds(100);
 
+    /// <summary>
+    /// Gateway behaviour [MB-AP] §7 / [MB-TCP]: answer exception 0B (Gateway Target Device Failed to Respond)
+    /// when the device stays silent, and 0A (Gateway Path Unavailable) when its link can't be opened or no route
+    /// matches the Unit ID. Off for a transparent proxy, which stays silent like the missing device would.
+    /// </summary>
+    public bool GatewayExceptions { get; set; }
+
     /// <summary>Listens for TCP masters and forwards to <paramref name="target"/>.</summary>
-    public SimulatorEndpoint StartTcp(IPEndPoint listen, ProxyTarget target, FramingMode masterFraming = FramingMode.Tcp)
+    public SimulatorEndpoint StartTcp(IPEndPoint listen, ProxyTarget target, FramingMode masterFraming = FramingMode.Tcp) =>
+        Listen(listen, masterFraming, $"Proxy TCP {{0}} ({masterFraming} framing) → {Describe(target)}", () =>
+        {
+            if (target.Shared)
+            {
+                var shared = SharedDownstream(target);
+                return (_ => shared, null);
+            }
+            var own = new Downstream(target);
+            return (_ => own, own);
+        });
+
+    /// <summary>
+    /// Modbus TCP → RTU/ASCII (or TCP) gateway (PLAN.md §3.5): routes each request by Unit ID to the first matching
+    /// route. Unit IDs with no route are answered with exception 0A, silent devices with 0B.
+    /// </summary>
+    public SimulatorEndpoint StartGateway(IPEndPoint listen, IReadOnlyList<GatewayRoute> routes, FramingMode masterFraming = FramingMode.Tcp)
+    {
+        if (routes.Count == 0) throw new ArgumentException("Give at least one route.", nameof(routes));
+        GatewayExceptions = true;
+        var downs = routes.Select(r => (Route: r, Down: SharedDownstream(r.Target))).ToList();
+        return Listen(listen, masterFraming, $"Gateway TCP {{0}} ({masterFraming} framing): {string.Join("; ", routes)}", () =>
+            (unit => downs.FirstOrDefault(d => d.Route.Contains(unit)).Down, null));
+    }
+
+    private SimulatorEndpoint Listen(IPEndPoint listen, FramingMode masterFraming, string description,
+        Func<(Func<byte, Downstream?> Route, Downstream? Own)> connect)
     {
         var listener = new TcpListener(listen);
         listener.Start();
@@ -63,8 +104,8 @@ public sealed class ModbusProxy(BusMonitor monitor)
                         Downstream? own = null;
                         try
                         {
-                            var down = target.Shared ? SharedDownstream(target) : own = new Downstream(target);
-                            await ServeAsync(conn, masterFraming, null, down, cts.Token, acceptedUs).ConfigureAwait(false);
+                            (var route, own) = connect();
+                            await ServeAsync(conn, masterFraming, null, route, cts.Token, acceptedUs).ConfigureAwait(false);
                         }
                         finally
                         {
@@ -86,7 +127,7 @@ public sealed class ModbusProxy(BusMonitor monitor)
             await DisposeSharedAsync().ConfigureAwait(false);
         }
 
-        return new SimulatorEndpoint($"Proxy TCP {local} ({masterFraming} framing) → {Describe(target)}", local, AcceptLoopAsync(), cts, CleanupAsync);
+        return new SimulatorEndpoint(string.Format(System.Globalization.CultureInfo.InvariantCulture, description, local), local, AcceptLoopAsync(), cts, CleanupAsync);
     }
 
     /// <summary>Serves masters on an existing link (a serial port, or a pipe in tests) and forwards to <paramref name="target"/>.</summary>
@@ -97,7 +138,7 @@ public sealed class ModbusProxy(BusMonitor monitor)
         if (!masterLink.IsOpen) await masterLink.OpenAsync().ConfigureAwait(false);
         var down = new Downstream(target);
         var cts = new CancellationTokenSource();
-        var run = Task.Run(() => ServeAsync(masterLink, masterFraming, masterTiming, down, cts.Token));
+        var run = Task.Run(() => ServeAsync(masterLink, masterFraming, masterTiming, _ => down, cts.Token));
         return new SimulatorEndpoint($"Proxy {masterLink.Description} ({masterFraming} framing) → {Describe(target)}", null, run, cts, async () =>
         {
             await masterLink.CloseAsync().ConfigureAwait(false);
@@ -135,7 +176,7 @@ public sealed class ModbusProxy(BusMonitor monitor)
 
     private static FrameFormat Format(FramingMode m) => m switch { FramingMode.Rtu => FrameFormat.Rtu, FramingMode.Ascii => FrameFormat.Ascii, _ => FrameFormat.Tcp };
 
-    private async Task ServeAsync(IModbusTransport master, FramingMode masterFraming, SerialTiming? timing, Downstream down, CancellationToken ct,
+    private async Task ServeAsync(IModbusTransport master, FramingMode masterFraming, SerialTiming? timing, Func<byte, Downstream?> route, CancellationToken ct,
         long? connectedUs = null)
     {
         var parser = NewParser(masterFraming, timing, FrameDirection.Request);
@@ -206,11 +247,22 @@ public sealed class ModbusProxy(BusMonitor monitor)
             byte[]? replyPdu;
             byte[]? replyRaw = null;
             var forwarded = true;
+            var localName = "proxy (fault) → master";
+            var down = route(frame.UnitId);
+            byte[] LocalException(ExceptionCode code) => [(byte)(frame.Pdu[0] | FunctionCodeInfo.ExceptionFlag), (byte)code];
+
             if (faults.FirstOrDefault(f => f.Kind == FaultKind.Exception) is { } exFault)
             {
                 // Answer for the device without forwarding, as the simulator does for this fault.
-                replyPdu = [(byte)(frame.Pdu[0] | FunctionCodeInfo.ExceptionFlag), (byte)exFault.Parameter];
+                replyPdu = LocalException((ExceptionCode)exFault.Parameter);
                 forwarded = false;
+            }
+            else if (down is null)
+            {
+                Monitor.AddIssue(reqRecord, $"No route for unit {frame.UnitId}: answered exception 0A Gateway Path Unavailable [MB-AP §7].");
+                replyPdu = LocalException(ExceptionCode.GatewayPathUnavailable);
+                forwarded = false;
+                localName = "gateway → master";
             }
             else
             {
@@ -225,7 +277,7 @@ public sealed class ModbusProxy(BusMonitor monitor)
                     else if (other is FrameReceived { Frame: var stray })
                         Monitor.AddFrame(conversation, downName, stray with { TimestampUs = CaptureClock.FromMonotonic(stray.TimestampUs) }, FrameDirection.Response, multiplexed, toMaster, masterEnd);
                 }
-                if (result.Error is { } error)
+                if (result.Error is { } error && !GatewayExceptions)
                 {
                     Monitor.ExpireRequest(conversation, reqRecord, $"Not forwarded: {error}", CaptureClock.NowUs);
                     return false;
@@ -237,16 +289,34 @@ public sealed class ModbusProxy(BusMonitor monitor)
                         : "Broadcast forwarded; no reply [MB-SL].");
                     return false;
                 }
-                if (result.Reply is not { } reply)
+                if (result.Error is { } openError)
                 {
-                    Monitor.ExpireRequest(conversation, reqRecord, $"No reply from {down.Name} within {ResponseTimeout.TotalMilliseconds:0} ms; the master gets no reply.", CaptureClock.NowUs);
-                    return false;
+                    Monitor.AddIssue(reqRecord, $"Not forwarded: {openError}. Answered exception 0A Gateway Path Unavailable [MB-AP §7].");
+                    replyPdu = LocalException(ExceptionCode.GatewayPathUnavailable);
+                    forwarded = false;
+                    localName = "gateway → master";
                 }
-                Monitor.AddFrame(conversation, downName, reply with { TimestampUs = CaptureClock.FromMonotonic(reply.TimestampUs) },
-                    FrameDirection.Response, multiplexed, toMaster, masterEnd);
-                replyPdu = reply.Pdu;
-                if (down.Framing == masterFraming && (masterFraming != FramingMode.Tcp || reply.TransactionId == frame.TransactionId))
-                    replyRaw = reply.Raw;
+                else if (result.Reply is not { } reply)
+                {
+                    var why = $"No reply from {down.Name} within {ResponseTimeout.TotalMilliseconds:0} ms";
+                    if (!GatewayExceptions)
+                    {
+                        Monitor.ExpireRequest(conversation, reqRecord, $"{why}; the master gets no reply.", CaptureClock.NowUs);
+                        return false;
+                    }
+                    Monitor.AddIssue(reqRecord, $"{why}: answered exception 0B Gateway Target Device Failed to Respond [MB-AP §7].");
+                    replyPdu = LocalException(ExceptionCode.GatewayTargetDeviceFailedToRespond);
+                    forwarded = false;
+                    localName = "gateway → master";
+                }
+                else
+                {
+                    Monitor.AddFrame(conversation, downName, reply with { TimestampUs = CaptureClock.FromMonotonic(reply.TimestampUs) },
+                        FrameDirection.Response, multiplexed, toMaster, masterEnd);
+                    replyPdu = reply.Pdu;
+                    if (down.Framing == masterFraming && (masterFraming != FramingMode.Tcp || reply.TransactionId == frame.TransactionId))
+                        replyRaw = reply.Raw;
+                }
             }
 
             // Back to the master: untouched when possible, otherwise re-framed with any faults applied.
@@ -264,7 +334,7 @@ public sealed class ModbusProxy(BusMonitor monitor)
                 close = plan.Close;
                 if (!forwarded)
                 {
-                    Monitor.AddFrame(conversation, "proxy (fault) → master",
+                    Monitor.AddFrame(conversation, localName,
                         new ModbusFrame(Format(masterFraming), frame.UnitId, replyPdu, plan.Steps.FirstOrDefault().Data ?? [], CaptureClock.NowUs) { TransactionId = frame.TransactionId },
                         FrameDirection.Response, multiplexed, tcpMaster?.LocalEndPoint, tcpMaster?.RemoteEndPoint);
                 }
