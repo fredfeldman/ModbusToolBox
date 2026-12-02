@@ -110,6 +110,84 @@ public sealed class TcpTransport : ChannelTransport
 }
 
 /// <summary>
+/// The server side of an accepted TCP connection (used by the slave simulator). It is open from the
+/// start and can't be reopened; once closed, the remote master has to connect again.
+/// </summary>
+public sealed class TcpServerConnection : ChannelTransport
+{
+    private readonly TcpClient _client;
+    private readonly NetworkStream _stream;
+    private readonly CancellationTokenSource _readCts = new();
+    private readonly Task _readLoop;
+    private int _closed;
+
+    public TcpServerConnection(TcpClient client)
+    {
+        _client = client;
+        _client.NoDelay = true;
+        Remote = client.Client.RemoteEndPoint?.ToString() ?? "?";
+        ResetReceiveQueue();
+        _stream = client.GetStream();
+        _readLoop = ReadLoopAsync();
+    }
+
+    public string Remote { get; }
+    public override string Description => $"TCP client {Remote}";
+    public override bool IsOpen => Volatile.Read(ref _closed) == 0 && !_readLoop.IsCompleted;
+
+    public override Task OpenAsync(CancellationToken ct = default) =>
+        IsOpen ? Task.CompletedTask : throw new TransportClosedException($"{Description} has closed; the master must reconnect.");
+
+    private async Task ReadLoopAsync()
+    {
+        var buffer = new byte[4096];
+        try
+        {
+            while (true)
+            {
+                var n = await _stream.ReadAsync(buffer, _readCts.Token).ConfigureAwait(false);
+                var now = MonotonicClock.NowUs;
+                if (n == 0)
+                {
+                    CompleteReceive($"{Description} disconnected.");
+                    return;
+                }
+                Publish(buffer.AsSpan(0, n), now);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            CompleteReceive($"{Description} closed.");
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            CompleteReceive($"{Description}: {ex.Message}", ex);
+        }
+    }
+
+    public override async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
+    {
+        try
+        {
+            await _stream.WriteAsync(data, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            throw new TransportClosedException($"{Description}: send failed: {ex.Message}", ex);
+        }
+    }
+
+    public override async Task CloseAsync()
+    {
+        if (Interlocked.Exchange(ref _closed, 1) == 1) return;
+        _readCts.Cancel();
+        _client.Dispose();
+        await _readLoop.ConfigureAwait(false);
+        _readCts.Dispose();
+    }
+}
+
+/// <summary>
 /// UDP link. Each datagram is one ADU. Port 502/udp is IANA-registered for Modbus, but [MB-TCP]
 /// only specifies TCP, so device support varies.
 /// </summary>

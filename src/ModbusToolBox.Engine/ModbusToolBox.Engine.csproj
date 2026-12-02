@@ -1,9 +1,13 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\ModbusToolBox.Transport\ModbusToolBox.Transport.csproj" />
     <ProjectReference Include="..\ModbusToolBox.Framing\ModbusToolBox.Framing.csproj" />
     <ProjectReference Include="..\ModbusToolBox.Protocol\ModbusToolBox.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ModbusToolBox.Engine.Tests" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -57,32 +57,13 @@ internal sealed class ConnectionOptions
 
         if (r.GetValue(Serial) is { } portName)
         {
-            framing = framingText switch
-            {
-                null or "rtu" => FramingMode.Rtu,
-                "ascii" => FramingMode.Ascii,
-                _ => throw new UsageException("MBAP (tcp) framing isn't used on serial lines; choose rtu or ascii."),
-            };
-            var parity = r.GetValue(ParityOpt) switch { "none" => Parity.None, "odd" => Parity.Odd, _ => Parity.Even };
-            var dataBits = r.GetValue(DataBits) ?? (framing == FramingMode.Ascii ? 7 : 8);
-            var stopBits = (r.GetValue(StopBits) ?? (parity == Parity.None ? 2 : 1)) switch
-            {
-                1 => System.IO.Ports.StopBits.One,
-                2 => System.IO.Ports.StopBits.Two,
-                var s => throw new UsageException($"--stop-bits {s} must be 1 or 2."),
-            };
-            var settings = new SerialSettings(portName, r.GetValue(Baud), parity, dataBits, stopBits);
+            (var settings, framing) = GetSerialSettings(r, portName);
             transport = new SerialTransport(settings);
             timing = SerialTiming.ForBaudRate(settings.BaudRate, settings.BitsPerCharacter);
         }
         else
         {
-            framing = framingText switch
-            {
-                null or "tcp" => FramingMode.Tcp,
-                "rtu" => FramingMode.Rtu,
-                _ => FramingMode.Ascii,
-            };
+            framing = NetworkFraming(framingText);
             if (r.GetValue(Tcp) is { } tcp)
             {
                 var (host, port) = ParseHostPort(tcp);
@@ -114,6 +95,33 @@ internal sealed class ConnectionOptions
         }
         return master;
     }
+
+    /// <summary>Serial settings and framing from the serial options, with the [MB-SL] defaults.</summary>
+    public (SerialSettings Settings, FramingMode Framing) GetSerialSettings(ParseResult r, string portName)
+    {
+        var framing = r.GetValue(FramingOpt) switch
+        {
+            null or "rtu" => FramingMode.Rtu,
+            "ascii" => FramingMode.Ascii,
+            _ => throw new UsageException("MBAP (tcp) framing isn't used on serial lines; choose rtu or ascii."),
+        };
+        var parity = r.GetValue(ParityOpt) switch { "none" => Parity.None, "odd" => Parity.Odd, _ => Parity.Even };
+        var dataBits = r.GetValue(DataBits) ?? (framing == FramingMode.Ascii ? 7 : 8);
+        var stopBits = (r.GetValue(StopBits) ?? (parity == Parity.None ? 2 : 1)) switch
+        {
+            1 => System.IO.Ports.StopBits.One,
+            2 => System.IO.Ports.StopBits.Two,
+            var s => throw new UsageException($"--stop-bits {s} must be 1 or 2."),
+        };
+        return (new SerialSettings(portName, r.GetValue(Baud), parity, dataBits, stopBits), framing);
+    }
+
+    public static FramingMode NetworkFraming(string? text) => text switch
+    {
+        null or "tcp" => FramingMode.Tcp,
+        "rtu" => FramingMode.Rtu,
+        _ => FramingMode.Ascii,
+    };
 
     internal static (string Host, int Port) ParseHostPort(string text)
     {

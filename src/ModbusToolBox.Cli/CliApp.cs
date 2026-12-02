@@ -30,6 +30,8 @@ public static class CliApp
         root.Add(BuildRead(output));
         root.Add(BuildWrite(output));
         root.Add(BuildPorts(output));
+        root.Add(SimulateCommand.Build(output));
+        root.Add(SimulateCommand.BuildProfile(output));
         return root;
     }
 
@@ -169,7 +171,7 @@ public static class CliApp
 
     // ---------------- shared ----------------
 
-    private static async Task<int> Guard(TextWriter output, Func<Task<int>> body)
+    internal static async Task<int> Guard(TextWriter output, Func<Task<int>> body)
     {
         try
         {
