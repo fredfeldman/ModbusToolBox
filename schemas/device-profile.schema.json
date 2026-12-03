@@ -1,0 +1,643 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Modbus Tool Box device profile",
+  "description": "Emulated Modbus device: identity, link behaviour, register map, points, state machine, write rules and quirks. Schema version 2.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "integer"
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "vendorName": {
+          "type": "string"
+        },
+        "productCode": {
+          "type": "string"
+        },
+        "majorMinorRevision": {
+          "type": "string"
+        },
+        "vendorUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "productName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modelName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userApplicationName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "privateObjects": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "serverIdHex": {
+          "type": "string"
+        },
+        "runIndicator": {
+          "type": "boolean"
+        },
+        "additionalData": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exceptionStatus": {
+          "type": "integer"
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "supportedFunctions": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          }
+        },
+        "maxQuantity": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "replyDelayMs": {
+          "type": "integer"
+        },
+        "replyDelayJitterMs": {
+          "type": "integer"
+        },
+        "readOnlyWriteException": {
+          "enum": [
+            "illegalFunction",
+            "illegalDataAddress",
+            "illegalDataValue",
+            "serverDeviceFailure",
+            "acknowledge",
+            "serverDeviceBusy",
+            "memoryParityError",
+            "gatewayPathUnavailable",
+            "gatewayTargetDeviceFailedToRespond"
+          ]
+        },
+        "partialAccessException": {
+          "enum": [
+            "illegalFunction",
+            "illegalDataAddress",
+            "illegalDataValue",
+            "serverDeviceFailure",
+            "acknowledge",
+            "serverDeviceBusy",
+            "memoryParityError",
+            "gatewayPathUnavailable",
+            "gatewayTargetDeviceFailedToRespond"
+          ]
+        },
+        "minRequestGapMs": {
+          "type": "integer"
+        },
+        "defaultUnitId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "transports": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "serial": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "baudRate": {
+              "type": "integer"
+            },
+            "parity": {
+              "type": "string"
+            },
+            "dataBits": {
+              "type": "integer"
+            },
+            "stopBits": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "source": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "checked": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "draft": {
+      "type": "boolean"
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "enum": [
+              "coils",
+              "discreteInputs",
+              "holdingRegisters",
+              "inputRegisters"
+            ]
+          },
+          "start": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "access": {
+            "enum": [
+              "readWrite",
+              "readOnly",
+              "writeOnly"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "values": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer"
+            }
+          },
+          "source": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "fixed",
+                  "counter",
+                  "ramp",
+                  "sine",
+                  "random"
+                ]
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "periodMs": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "fileNumber": {
+            "type": "integer"
+          },
+          "records": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "fifos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "pointerAddress": {
+            "type": "integer"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "table": {
+            "enum": [
+              "coils",
+              "discreteInputs",
+              "holdingRegisters",
+              "inputRegisters"
+            ]
+          },
+          "address": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "u16",
+              "s16",
+              "hex",
+              "bin",
+              "u32",
+              "s32",
+              "f32",
+              "u64",
+              "s64",
+              "f64",
+              "bcd",
+              "ascii"
+            ]
+          },
+          "order": {
+            "type": "string"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scale": {
+            "type": "number"
+          },
+          "offset": {
+            "type": "number"
+          },
+          "access": {
+            "enum": [
+              "readWrite",
+              "readOnly",
+              "writeOnly"
+            ]
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "outOfRange": {
+            "enum": [
+              "reject",
+              "clamp"
+            ]
+          },
+          "wholeOnly": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "fixed",
+                  "counter",
+                  "ramp",
+                  "sine",
+                  "random",
+                  "randomWalk",
+                  "formula",
+                  "playback"
+                ]
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "periodMs": {
+                "type": "number"
+              },
+              "step": {
+                "type": "number"
+              },
+              "formula": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "file": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "column": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "nonVolatile": {
+            "type": "boolean"
+          },
+          "enum": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "bits": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "stateMachine": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "point": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "initial": {
+          "type": "string"
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "exception": {
+                "enum": [
+                  "illegalFunction",
+                  "illegalDataAddress",
+                  "illegalDataValue",
+                  "serverDeviceFailure",
+                  "acknowledge",
+                  "serverDeviceBusy",
+                  "memoryParityError",
+                  "gatewayPathUnavailable",
+                  "gatewayTargetDeviceFailedToRespond",
+                  null
+                ]
+              },
+              "set": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "afterMs": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "when": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "onWrite": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "point": {
+            "type": "string"
+          },
+          "whenValue": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "condition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "set": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value": {
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "description": "A number or a formula, e.g. \u0022Speed * 2\u0022."
+                },
+                "state": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "clear": {
+                  "type": "boolean"
+                },
+                "powerCycle": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "quirks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "ignoresUnitId",
+              "answersBroadcast",
+              "acceptedUnitIds",
+              "extraWriteDelay",
+              "wrongByteCountAbove",
+              "idleDisconnect",
+              "singleTcpClient"
+            ]
+          },
+          "value": {
+            "type": "integer"
+          },
+          "units": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "$schema": {
+      "type": "string"
+    }
+  }
+}

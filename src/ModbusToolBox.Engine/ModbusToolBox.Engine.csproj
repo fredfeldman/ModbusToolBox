@@ -10,6 +10,12 @@
     <InternalsVisibleTo Include="ModbusToolBox.Engine.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The shipped profile library (PLAN.md §3.3), embedded so the CLI, the app and tests all see it. -->
+    <EmbeddedResource Include="..\..\profiles\*.json" LogicalName="profiles/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\profiles\sunspec\*.json" LogicalName="sunspec/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

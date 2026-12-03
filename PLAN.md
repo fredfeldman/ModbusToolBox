@@ -12,7 +12,11 @@ proxy TCP↔TCP / serial↔serial / TCP↔RTU with fault injection; PCAPNG, CSV 
 `mbtb monitor` / `mbtb proxy`; Monitor tab in the app) and M6 (unit scan, serial auto-detect, subnet
 sweep, per-device FC/range/identity probe that never writes, TCP→serial gateway with 0A/0B;
 `mbtb scan` / `detect` / `sweep` / `probe` / `gateway`; Discovery tab and Gateway monitor source in the
-app) implemented, 356 tests passing. Serial auto-detect is tested against a simulated mismatched line
+app) and M7 (device profiles v2 with typed and scaled points, value sources, formulas, state machine,
+write rules, power cycle and quirks; JSON Schemas; plant files on TCP, UDP and serial multi-drop;
+learn-from-device and from captures; record/replay of proxy captures; SunSpec profile builder;
+`mbtb emulate` / `profile list|show|check|schema` / `learn` / `sunspec`; 6 library profiles; Emulation tab
+with a live panel per device and a profile editor in the app) implemented, 439 tests passing. Serial auto-detect is tested against a simulated mismatched line
 only, not yet on real RS-485 hardware. The app's view
 models are tested headless against the simulator over loopback TCP, and the app was driven by hand end
 to end over TCP. RTU frame splitting is tested at 9600–115200 baud with exact byte times and with
@@ -156,6 +160,15 @@ tested before the real hardware is on the bench, and field problems can be repro
 - Live panel per device: current values, state, recent requests, and controls to change values or force a state by hand.
 - Emulations can be started headless from the CLI (`mbtb emulate plant.json`) for automated testing of master software.
 
+Done in M7:
+- Profile schema v2 (`schemas/device-profile.schema.json`, `schemas/plant.schema.json`, generated with `mbtb profile schema`); v1 profiles still load. Profiles record `source`, `checked` and `draft`; `mbtb profile check` and the editor list every problem (names, overlaps, ranges, formulas that don't parse or name unknown points, state machine, write rules, quirk parameters).
+- Formulas: numbers, point names (engineering values), `t`, `ts` (seconds in state), `value` (in write rules), `state == "X"`, `+ - * / % ^`, comparisons, `&& || !`, `?:`, min/max/abs/sqrt/sin/cos/round (half away from zero)/floor/ceil/clamp/pow/if/rand, `pi`. Value sources are computed when a request arrives (and by the live panel), not on a timer.
+- Requests sooner than `minRequestGapMs` after the previous one to the same unit are ignored. Reply delay is fixed plus uniform jitter; other distributions are not done.
+- Learned profiles (`mbtb learn`, live or `--capture`) are drafts with points named HR_n/IR_n/C_n/DI_n; FC06 is assumed when FC03 works, because the probe never writes.
+- Replay matches each request to the next recorded exchange with the same PDU (wrapping around), with the recorded reply time; garbled replies are replayed on serial only. Unmatched requests get no reply, or the profile's answer with `--replay-fallback`.
+- SunSpec: models 1 and 103 are built in; other models load from the SunSpec models repository's JSON files. Scale-factor points set the scale of the points that use them.
+- Deferred: the C# script hook (Roslyn) and vendor CSV/Excel import.
+
 ### 3.4 Bus monitor (sniffer)
 - **Serial (passive):** listen on an RS-485 tap; split frames by t1.5/t3.5 silent intervals (RTU) or `:` … CR LF (ASCII); µs timestamps; match each request to its response; flag CRC/LRC errors, timing violations, orphan replies, and two masters talking at once.
 - **TCP:** capture with Npcap, reassemble TCP streams, decode MBAP + PDU, pair by Transaction ID; latency per request.
@@ -211,14 +224,17 @@ ModbusToolBox.sln
 │  │                             RTU/ASCII-over-TCP, pcap source; one ITransport interface.
 │  ├─ ModbusToolBox.Engine       Master, Slave simulator, Gateway, Proxy, Monitor, Scanner,
 │  │                             fault injection, test runner, statistics.
-│  ├─ ModbusToolBox.Emulation    Device profile model + JSON Schema, profile runtime (register
-│  │                             map, value sources, state machine, quirks, script host),
-│  │                             plant runner, profile learner, record/replay, SunSpec import.
+│  │  └─ Emulation/              (namespace ModbusToolBox.Engine.Emulation, inside Engine rather
+│  │                             than its own project, since the simulator calls the runtime on
+│  │                             every request) Profile model + JSON Schema, profile runtime
+│  │                             (points, value sources, state machine, quirks), plant runner,
+│  │                             profile learner, record/replay, SunSpec import.
 │  ├─ ModbusToolBox.Project      Project file model, CSV/JSON import/export, PCAPNG writer.
 │  ├─ ModbusToolBox.App          WPF UI (MVVM).
 │  └─ ModbusToolBox.Cli          `mbtb read|write|scan|sim|emulate|monitor|test …`
 ├─ profiles/                     Shipped device profile library (generic meter, VFD, PLC I/O,
-│                                temperature controller, SunSpec inverter, …)
+│                                temperature controller, SunSpec inverter, …), embedded in Engine
+├─ schemas/                      JSON Schemas for profiles and plant files
 └─ tests/
    ├─ Protocol.Tests             Examples from [MB-AP] §6 byte for byte; limits; exceptions.
    ├─ Framing.Tests              [MB-SL] CRC/LRC examples; split/joined/noisy byte streams.

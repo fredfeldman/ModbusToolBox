@@ -1,0 +1,24 @@
+{
+  "id": 1,
+  "comments": [
+    "Written for Modbus Tool Box from the SunSpec Common model (model 1, length 66).",
+    "For other models use the JSON files from the SunSpec models repository; the importer reads the same format."
+  ],
+  "group": {
+    "name": "common",
+    "type": "group",
+    "label": "Common",
+    "desc": "All SunSpec compliant devices must include this as the first model",
+    "points": [
+      { "name": "ID", "value": 1, "label": "Model ID", "mandatory": "M", "static": "S", "size": 1, "type": "uint16" },
+      { "name": "L", "label": "Model Length", "mandatory": "M", "static": "S", "size": 1, "type": "uint16" },
+      { "name": "Mn", "label": "Manufacturer", "mandatory": "M", "static": "S", "size": 16, "type": "string" },
+      { "name": "Md", "label": "Model", "mandatory": "M", "static": "S", "size": 16, "type": "string" },
+      { "name": "Opt", "label": "Options", "size": 8, "type": "string" },
+      { "name": "Vr", "label": "Version", "size": 8, "type": "string" },
+      { "name": "SN", "label": "Serial Number", "mandatory": "M", "size": 16, "type": "string" },
+      { "name": "DA", "label": "Device Address", "access": "RW", "size": 1, "type": "uint16" },
+      { "name": "Pad", "label": "Pad", "size": 1, "type": "pad" }
+    ]
+  }
+}

@@ -1,0 +1,154 @@
+<UserControl x:Class="ModbusToolBox.App.Views.EmulationView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:ModbusToolBox.App.Views">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="Visible" />
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="5" />
+            <RowDefinition Height="170" />
+        </Grid.RowDefinitions>
+
+        <!-- What to run -->
+        <Border Style="{StaticResource Panel}">
+            <StackPanel>
+                <Border IsEnabled="{Binding IsStopped}">
+                    <StackPanel>
+                        <WrapPanel>
+                            <RadioButton Content="One profile on one link" IsChecked="{Binding UseProfile}" Margin="0,0,16,0" VerticalAlignment="Center" />
+                            <RadioButton Content="Plant file" IsChecked="{Binding UsePlant}" VerticalAlignment="Center" />
+                            <TextBox Text="{Binding PlantPath, UpdateSourceTrigger=PropertyChanged}" Width="320" IsEnabled="{Binding UsePlant}"
+                                     ToolTip="A plant file: endpoints (TCP, UDP, serial) with the devices on each" />
+                            <Button Content="Browse…" Click="BrowsePlant" IsEnabled="{Binding UsePlant}" />
+                        </WrapPanel>
+                        <StackPanel IsEnabled="{Binding UseProfile}" Margin="0,4,0,0">
+                            <views:LinkSettingsView DataContext="{Binding Link}" />
+                            <WrapPanel Margin="0,4,0,0">
+                                <Label Content="Units" />
+                                <TextBox Text="{Binding Units, UpdateSourceTrigger=PropertyChanged}" Width="70" ToolTip="e.g. 1, 1-4 or 1,2,7" />
+                                <Label Content="Library" />
+                                <ComboBox ItemsSource="{Binding Library}" SelectedItem="{Binding SelectedLibrary}" DisplayMemberPath="Name" Width="260"
+                                          ToolTip="{Binding SelectedLibrary.Description}" />
+                                <Label Content="or file" />
+                                <TextBox Text="{Binding ProfilePath, UpdateSourceTrigger=PropertyChanged}" Width="220" ToolTip="A profile file; overrides the library choice" />
+                                <Button Content="Browse…" Click="BrowseProfile" />
+                                <Label Content="Replay capture" />
+                                <TextBox Text="{Binding ReplayPath, UpdateSourceTrigger=PropertyChanged}" Width="180"
+                                         ToolTip="pcap/pcapng (e.g. saved from the proxy): answer with the recorded replies" />
+                                <Button Content="Browse…" Click="BrowseReplay" />
+                                <CheckBox Content="Profile answers the rest" IsChecked="{Binding ReplayFallback}"
+                                          ToolTip="Requests the capture doesn't have are answered by the profile instead of ignored" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <WrapPanel Margin="0,4,0,0">
+                    <Button Content="Start" Command="{Binding StartCommand}" IsEnabled="{Binding IsStopped}" FontWeight="SemiBold" />
+                    <Button Content="Stop" Command="{Binding StopCommand}" IsEnabled="{Binding IsRunning}" />
+                    <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" MaxWidth="900" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Devices -->
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Devices" Style="{StaticResource SectionTitle}" Margin="0,4,0,4" />
+                <ListBox ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="0,2">
+                                <TextBlock FontWeight="SemiBold">
+                                    <Run Text="Unit" /> <Run Text="{Binding UnitId, Mode=OneWay}" /> <Run Text="·" /> <Run Text="{Binding ProfileName, Mode=OneWay}" />
+                                </TextBlock>
+                                <TextBlock Text="{Binding Endpoint.Name}" Foreground="{StaticResource MutedBrush}" FontSize="11" />
+                                <TextBlock Text="{Binding State}" FontSize="11" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
+
+            <!-- Live panel of the selected device -->
+            <TextBlock Grid.Column="2" Text="Start a profile or a plant file; each device gets a live panel here." Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0" />
+            <DockPanel Grid.Column="2" Background="{x:Static SystemColors.WindowBrush}"
+                       Visibility="{Binding HasSelectedDevice, Converter={StaticResource Visible}}">
+              <DockPanel DataContext="{Binding SelectedDevice}">
+                <StackPanel DockPanel.Dock="Top" Margin="0,4,0,4">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Text="{Binding ProfileDescription}" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                    <TextBlock Text="Draft profile: not yet verified against the real device." Foreground="{StaticResource ErrorBrush}"
+                               Visibility="{Binding IsDraft, Converter={StaticResource Visible}}" />
+                    <TextBlock Text="{Binding Quirks}" TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0"
+                               Visibility="{Binding HasQuirks, Converter={StaticResource Visible}}" />
+                    <TextBlock Text="{Binding ReplayInfo}" TextWrapping="Wrap" Visibility="{Binding IsReplay, Converter={StaticResource Visible}}" />
+                    <WrapPanel Margin="0,4,0,0">
+                        <StackPanel Orientation="Horizontal" Visibility="{Binding HasStates, Converter={StaticResource Visible}}">
+                            <Label Content="State" />
+                            <TextBlock Text="{Binding State}" FontWeight="SemiBold" VerticalAlignment="Center" MinWidth="130" />
+                            <ComboBox ItemsSource="{Binding States}" SelectedItem="{Binding SelectedState}" Width="130" />
+                            <Button Content="Force state" Command="{Binding ForceStateCommand}" />
+                        </StackPanel>
+                        <Button Content="Power cycle" Command="{Binding PowerCycleCommand}" ToolTip="Restart the device: volatile values reset, t starts again" />
+                        <Button Content="Rewind replay" Command="{Binding RewindReplayCommand}" Visibility="{Binding IsReplay, Converter={StaticResource Visible}}" />
+                        <TextBlock Text="{Binding Counters}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="8,0,0,0" />
+                    </WrapPanel>
+                    <TextBlock Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" />
+                </StackPanel>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="5" />
+                        <RowDefinition Height="140" />
+                    </Grid.RowDefinitions>
+                    <DataGrid ItemsSource="{Binding Points}" FontFamily="{StaticResource Mono}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Point" Binding="{Binding Name}" IsReadOnly="True" Width="150" />
+                            <DataGridTextColumn Header="Where" Binding="{Binding Where}" IsReadOnly="True" Width="90" />
+                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" IsReadOnly="True" Width="55" />
+                            <DataGridTextColumn Header="Access" Binding="{Binding Access}" IsReadOnly="True" Width="50" />
+                            <DataGridTextColumn Header="Value" Binding="{Binding Value}" IsReadOnly="True" Width="170" />
+                            <DataGridTextColumn Header="Raw" Binding="{Binding Raw}" IsReadOnly="True" Width="110" />
+                            <DataGridTextColumn Header="Set to (edit)" Binding="{Binding SetTo, UpdateSourceTrigger=LostFocus}" Width="100" />
+                            <DataGridTextColumn Header="" Binding="{Binding Error}" IsReadOnly="True" Width="*" Foreground="{StaticResource ErrorBrush}" />
+                        </DataGrid.Columns>
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Setter Property="ToolTip" Value="{Binding Description}" />
+                            </Style>
+                        </DataGrid.RowStyle>
+                    </DataGrid>
+                    <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Background="Transparent" />
+                    <DockPanel Grid.Row="2">
+                        <TextBlock DockPanel.Dock="Top" Text="Recent requests to this device" Style="{StaticResource SectionTitle}" Margin="0,2,0,2" />
+                        <ListBox ItemsSource="{Binding Recent}" Style="{StaticResource LogList}" />
+                    </DockPanel>
+                </Grid>
+              </DockPanel>
+            </DockPanel>
+        </Grid>
+
+        <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+
+        <DockPanel Grid.Row="3">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                <TextBlock Text="All requests" Style="{StaticResource SectionTitle}" Margin="0,4,12,4" />
+                <CheckBox Content="Record" IsChecked="{Binding LogActivity}" />
+                <Button Content="Clear" Command="{Binding ClearActivityCommand}" />
+            </StackPanel>
+            <ListBox ItemsSource="{Binding Activity}" Style="{StaticResource LogList}" />
+        </DockPanel>
+    </Grid>
+</UserControl>

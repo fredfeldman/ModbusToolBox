@@ -4,12 +4,18 @@
         xmlns:views="clr-namespace:ModbusToolBox.App.Views"
         Title="Modbus Tool Box" Height="820" Width="1280" MinWidth="900" MinHeight="600"
         WindowStartupLocation="CenterScreen">
-    <TabControl Margin="6" Padding="8">
+    <TabControl Margin="6" Padding="8" SelectedIndex="{Binding SelectedTab}">
         <TabItem Header="  Master  ">
             <views:MasterView DataContext="{Binding Master}" />
         </TabItem>
         <TabItem Header="  Simulator  ">
             <views:SimulatorView DataContext="{Binding Simulator}" />
+        </TabItem>
+        <TabItem Header="  Emulation  ">
+            <views:EmulationView DataContext="{Binding Emulation}" />
+        </TabItem>
+        <TabItem Header="  Profile editor  ">
+            <views:ProfileEditorView DataContext="{Binding ProfileEditor}" />
         </TabItem>
         <TabItem Header="  Discovery  ">
             <views:DiscoveryView DataContext="{Binding Discovery}" />

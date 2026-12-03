@@ -1,0 +1,58 @@
+{
+  "$schema": "../schemas/device-profile.schema.json",
+  "schemaVersion": 2,
+  "name": "Generic 3-phase power meter",
+  "description": "Float32 measurements in input registers (whole values only, like many DIN-rail meters), settings in holding registers, a command register that power-cycles the meter. Reads limited to 40/80 registers.",
+  "source": "Hand-made, modelled on the common layout of IEC 62053 DIN-rail meters with IEEE 754 registers; not a specific product.",
+  "checked": "Loads, validates and answers as its map promises (Emulation tests).",
+  "identity": {
+    "vendorName": "Generic",
+    "productCode": "3PH-METER",
+    "majorMinorRevision": "1.4",
+    "productName": "3-phase power meter",
+    "modelName": "PM-3",
+    "serverIdHex": "50",
+    "runIndicator": true,
+    "additionalData": "PM-3 meter"
+  },
+  "link": {
+    "supportedFunctions": [3, 4, 6, 8, 16, 17, 43],
+    "maxQuantity": { "3": 40, "4": 80, "16": 10 },
+    "replyDelayMs": 15,
+    "replyDelayJitterMs": 10,
+    "readOnlyWriteException": "illegalDataAddress",
+    "partialAccessException": "illegalDataAddress",
+    "defaultUnitId": 1,
+    "transports": ["rtu", "tcp"],
+    "serial": { "baudRate": 9600, "parity": "even", "dataBits": 8, "stopBits": 1 }
+  },
+  "points": [
+    { "name": "V_L1N", "table": "inputRegisters", "address": 0, "type": "f32", "unit": "V", "access": "readOnly", "wholeOnly": true,
+      "source": { "kind": "sine", "min": 228, "max": 232, "periodMs": 60000 } },
+    { "name": "V_L2N", "table": "inputRegisters", "address": 2, "type": "f32", "unit": "V", "access": "readOnly", "wholeOnly": true,
+      "source": { "kind": "sine", "min": 227, "max": 233, "periodMs": 45000 } },
+    { "name": "V_L3N", "table": "inputRegisters", "address": 4, "type": "f32", "unit": "V", "access": "readOnly", "wholeOnly": true, "value": 230,
+      "source": { "kind": "randomWalk", "min": 226, "max": 234, "step": 0.2, "periodMs": 1000 } },
+    { "name": "I_L1", "table": "inputRegisters", "address": 6, "type": "f32", "unit": "A", "access": "readOnly", "wholeOnly": true,
+      "source": { "kind": "sine", "min": 10, "max": 14, "periodMs": 30000 } },
+    { "name": "I_L2", "table": "inputRegisters", "address": 8, "type": "f32", "unit": "A", "access": "readOnly", "wholeOnly": true,
+      "source": { "kind": "formula", "formula": "I_L1 * 0.95" } },
+    { "name": "I_L3", "table": "inputRegisters", "address": 10, "type": "f32", "unit": "A", "access": "readOnly", "wholeOnly": true,
+      "source": { "kind": "formula", "formula": "I_L1 * 1.05" } },
+    { "name": "PF", "table": "inputRegisters", "address": 12, "type": "f32", "access": "readOnly", "wholeOnly": true, "value": 0.95,
+      "description": "Power factor", "source": { "kind": "randomWalk", "min": 0.9, "max": 0.99, "step": 0.005, "periodMs": 2000 } },
+    { "name": "P_Total", "table": "inputRegisters", "address": 14, "type": "f32", "unit": "W", "access": "readOnly", "wholeOnly": true,
+      "source": { "kind": "formula", "formula": "(V_L1N * I_L1 + V_L2N * I_L2 + V_L3N * I_L3) * PF" } },
+    { "name": "Frequency", "table": "inputRegisters", "address": 16, "type": "f32", "unit": "Hz", "access": "readOnly", "wholeOnly": true, "value": 50,
+      "source": { "kind": "randomWalk", "min": 49.95, "max": 50.05, "step": 0.01, "periodMs": 1000 } },
+    { "name": "EnergyImport", "table": "inputRegisters", "address": 18, "type": "u32", "scale": 0.01, "unit": "kWh", "access": "readOnly", "wholeOnly": true,
+      "description": "Grows with P_Total from 1234.56 kWh.", "source": { "kind": "formula", "formula": "1234.56 + P_Total * t / 3600000" } },
+
+    { "name": "CtRatio", "address": 0, "min": 1, "max": 5000, "value": 100, "nonVolatile": true, "description": "Current transformer ratio (primary amps per 5 A)." },
+    { "name": "DemandPeriod", "address": 1, "unit": "min", "min": 5, "max": 60, "value": 15, "nonVolatile": true },
+    { "name": "Command", "address": 2, "description": "Write 0xA5 to restart the meter; reads back 0.", "enum": { "0": "Idle", "165": "Restart" } }
+  ],
+  "onWrite": [
+    { "point": "Command", "whenValue": 165, "actions": [ { "clear": true }, { "powerCycle": true } ] }
+  ]
+}

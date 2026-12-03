@@ -20,7 +20,7 @@ internal static class SimulateCommand
             AllowMultipleArgumentsPerToken = true,
             DefaultValueFactory = _ => ["1"],
         };
-        var profile = new Option<string?>("--profile", "-P") { Description = "Device profile JSON for every unit (default: generic device). See 'mbtb profile'." };
+        var profile = new Option<string?>("--profile", "-P") { Description = "Device profile for every unit: a JSON file or library:ID (default: generic device). See 'mbtb profile list'." };
         var faults = new Option<string[]>("--fault")
         {
             Description = "Fault to inject, repeatable: kind[=value][,unit=N][,fc=N][,address=A[-B]][,every=N][,percent=P][,times=N]. " +
@@ -46,7 +46,7 @@ internal static class SimulateCommand
             DeviceProfile? deviceProfile = null;
             if (r.GetValue(profile) is { } path)
             {
-                try { deviceProfile = DeviceProfile.Load(path); }
+                try { deviceProfile = Engine.Emulation.ProfileLibrary.Resolve(path, Directory.GetCurrentDirectory()); }
                 catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException or IOException)
                 {
                     throw new UsageException($"Profile '{path}': {ex.Message}");
@@ -120,25 +120,6 @@ internal static class SimulateCommand
         return cmd;
     }
 
-    public static Command BuildProfile(TextWriter output)
-    {
-        var file = new Option<string?>("--output", "-o") { Description = "Write to this file instead of the console." };
-        var cmd = new Command("profile", "Print the generic device profile as JSON, as a starting point for your own profiles.");
-        cmd.Add(file);
-        cmd.SetAction(r =>
-        {
-            var json = DeviceProfile.Generic().ToJson();
-            if (r.GetValue(file) is { } path)
-            {
-                File.WriteAllText(path, json);
-                output.WriteLine($"Wrote {path}.");
-            }
-            else output.WriteLine(json);
-            return ExitCodes.Ok;
-        });
-        return cmd;
-    }
-
     internal static IEnumerable<byte> ParseUnits(IEnumerable<string> texts)
     {
         var seen = new SortedSet<byte>();
@@ -171,9 +152,9 @@ internal static class SimulateCommand
         return new IPEndPoint(address, port);
     }
 
-    private static string Describe(SimulatorActivity a)
+    internal static string Describe(SimulatorActivity a, string? endpoint = null)
     {
-        var time = DateTime.Now.ToString("HH:mm:ss.fff");
+        var time = DateTime.Now.ToString("HH:mm:ss.fff") + (endpoint is null ? "" : $"  [{endpoint}]");
         switch (a.Kind)
         {
             case ActivityKind.Connected: return $"{time}  {a.Link} connected";

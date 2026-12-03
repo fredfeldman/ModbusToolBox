@@ -1,0 +1,40 @@
+{
+  "$schema": "../schemas/device-profile.schema.json",
+  "schemaVersion": 2,
+  "name": "Generic legacy energy meter (Modbus/TCP)",
+  "description": "Older meter behind a built-in Ethernet module: scaled 16-bit values, a word-swapped (CDAB) 32-bit energy counter that must be read whole, BCD serial number. Answers only Unit ID 1 or 255, closes connections idle for 30 s, and gets the byte count wrong on reads over 60 registers.",
+  "source": "Hand-made from typical quirks of older meters with Ethernet add-on modules; not a specific product.",
+  "checked": "Loads, validates and shows each quirk (Emulation tests).",
+  "identity": {
+    "vendorName": "Generic",
+    "productCode": "LM-100",
+    "majorMinorRevision": "0.9",
+    "productName": "Energy meter",
+    "modelName": "LM-100"
+  },
+  "link": {
+    "supportedFunctions": [3, 4, 6, 16, 43],
+    "partialAccessException": "illegalDataValue",
+    "replyDelayMs": 5,
+    "defaultUnitId": 1,
+    "transports": ["tcp"]
+  },
+  "blocks": [
+    { "table": "holdingRegisters", "start": 0, "count": 100, "name": "Map 0–99 (unused registers read 0)", "access": "readOnly" }
+  ],
+  "points": [
+    { "name": "Voltage", "address": 0, "scale": 0.1, "unit": "V", "access": "readOnly", "source": { "kind": "sine", "min": 229, "max": 231, "periodMs": 20000 } },
+    { "name": "Current", "address": 1, "scale": 0.01, "unit": "A", "access": "readOnly", "source": { "kind": "randomWalk", "min": 4, "max": 6, "step": 0.05, "periodMs": 500 } },
+    { "name": "Power", "address": 2, "type": "s16", "unit": "W", "access": "readOnly", "source": { "kind": "formula", "formula": "Voltage * Current * 0.97" } },
+    { "name": "Energy", "address": 3, "type": "u32", "order": "cdab", "scale": 0.1, "unit": "kWh", "access": "readOnly", "wholeOnly": true,
+      "source": { "kind": "formula", "formula": "52310.4 + Power * t / 3600000" } },
+    { "name": "SerialNumber", "address": 20, "type": "bcd", "access": "readOnly", "value": 4711, "nonVolatile": true },
+    { "name": "Model", "address": 30, "type": "ascii", "size": 4, "access": "readOnly", "text": "LM-100", "nonVolatile": true },
+    { "name": "PulseConstant", "address": 40, "unit": "imp/kWh", "access": "readWrite", "min": 100, "max": 10000, "value": 1000, "nonVolatile": true }
+  ],
+  "quirks": [
+    { "kind": "acceptedUnitIds", "units": [1, 255] },
+    { "kind": "idleDisconnect", "value": 30 },
+    { "kind": "wrongByteCountAbove", "value": 60 }
+  ]
+}

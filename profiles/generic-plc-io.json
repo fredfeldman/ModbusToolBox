@@ -1,0 +1,54 @@
+{
+  "$schema": "../schemas/device-profile.schema.json",
+  "schemaVersion": 2,
+  "name": "Generic PLC I/O module",
+  "description": "8 digital outputs (coils) looped back to the first 8 digital inputs, 8 more inputs, 4 analog inputs and 4 analog outputs (0–27648 raw). Modbus/TCP only, one client at a time, drops idle connections after 60 s.",
+  "source": "Hand-made, modelled on compact Modbus/TCP I/O couplers; not a specific product.",
+  "checked": "Loads, validates, loops outputs back to inputs (Emulation tests).",
+  "identity": {
+    "vendorName": "Generic",
+    "productCode": "IO-16",
+    "majorMinorRevision": "3.0",
+    "productName": "Modbus/TCP I/O coupler",
+    "modelName": "IO-16"
+  },
+  "link": {
+    "supportedFunctions": [1, 2, 3, 4, 5, 6, 15, 16, 23, 43],
+    "readOnlyWriteException": "illegalDataAddress",
+    "transports": ["tcp"]
+  },
+  "blocks": [
+    { "table": "discreteInputs", "start": 8, "count": 8, "access": "readOnly", "name": "DI 8–15 (unwired)", "values": [1, 0, 1, 0, 0, 0, 0, 1] }
+  ],
+  "points": [
+    { "name": "DO_0", "table": "coils", "address": 0 },
+    { "name": "DO_1", "table": "coils", "address": 1 },
+    { "name": "DO_2", "table": "coils", "address": 2 },
+    { "name": "DO_3", "table": "coils", "address": 3 },
+    { "name": "DO_4", "table": "coils", "address": 4 },
+    { "name": "DO_5", "table": "coils", "address": 5 },
+    { "name": "DO_6", "table": "coils", "address": 6 },
+    { "name": "DO_7", "table": "coils", "address": 7 },
+    { "name": "DI_0", "table": "discreteInputs", "address": 0, "access": "readOnly", "source": { "kind": "formula", "formula": "DO_0" } },
+    { "name": "DI_1", "table": "discreteInputs", "address": 1, "access": "readOnly", "source": { "kind": "formula", "formula": "DO_1" } },
+    { "name": "DI_2", "table": "discreteInputs", "address": 2, "access": "readOnly", "source": { "kind": "formula", "formula": "DO_2" } },
+    { "name": "DI_3", "table": "discreteInputs", "address": 3, "access": "readOnly", "source": { "kind": "formula", "formula": "DO_3" } },
+    { "name": "DI_4", "table": "discreteInputs", "address": 4, "access": "readOnly", "source": { "kind": "formula", "formula": "DO_4" } },
+    { "name": "DI_5", "table": "discreteInputs", "address": 5, "access": "readOnly", "source": { "kind": "formula", "formula": "DO_5" } },
+    { "name": "DI_6", "table": "discreteInputs", "address": 6, "access": "readOnly", "source": { "kind": "formula", "formula": "DO_6" } },
+    { "name": "DI_7", "table": "discreteInputs", "address": 7, "access": "readOnly", "source": { "kind": "formula", "formula": "DO_7" } },
+    { "name": "AI_0", "table": "inputRegisters", "address": 0, "access": "readOnly", "description": "4–20 mA, 0–27648", "value": 13824,
+      "source": { "kind": "randomWalk", "min": 0, "max": 27648, "step": 50, "periodMs": 200 } },
+    { "name": "AI_1", "table": "inputRegisters", "address": 1, "access": "readOnly", "source": { "kind": "sine", "min": 2000, "max": 25000, "periodMs": 20000 } },
+    { "name": "AI_2", "table": "inputRegisters", "address": 2, "access": "readOnly", "source": { "kind": "ramp", "min": 0, "max": 27648, "periodMs": 60000 } },
+    { "name": "AI_3", "table": "inputRegisters", "address": 3, "access": "readOnly", "description": "Follows AO_0 (looped back).", "source": { "kind": "formula", "formula": "AO_0" } },
+    { "name": "AO_0", "address": 0, "min": 0, "max": 27648, "outOfRange": "clamp" },
+    { "name": "AO_1", "address": 1, "min": 0, "max": 27648, "outOfRange": "clamp" },
+    { "name": "AO_2", "address": 2, "min": 0, "max": 27648, "outOfRange": "clamp" },
+    { "name": "AO_3", "address": 3, "min": 0, "max": 27648, "outOfRange": "clamp" }
+  ],
+  "quirks": [
+    { "kind": "singleTcpClient", "note": "A second master's connection is closed at once." },
+    { "kind": "idleDisconnect", "value": 60 }
+  ]
+}

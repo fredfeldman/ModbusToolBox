@@ -1,4 +1,5 @@
 using System.Text;
+using ModbusToolBox.Engine.Emulation;
 using ModbusToolBox.Protocol;
 
 namespace ModbusToolBox.Engine.Simulation;
@@ -81,16 +82,45 @@ public sealed class SimulatedDevice
     {
         UnitId = unitId;
         Profile = profile ?? DeviceProfile.Generic();
-        Data = new DataStore(Profile.Blocks, clockUs);
+        Data = new DataStore(Profile.AllBlocks(), clockUs);
         ExceptionStatus = Profile.Identity.ExceptionStatus;
         RunIndicator = Profile.Identity.RunIndicator;
         foreach (var f in Profile.Fifos) _fifos[f.PointerAddress] = [.. f.Values];
         _idObjects = BuildIdentityObjects(Profile.Identity);
+        Runtime = DeviceRuntime.Create(Profile, Data, clockUs);
     }
 
     public byte UnitId { get; }
     public DeviceProfile Profile { get; }
     public DataStore Data { get; }
+
+    /// <summary>Points, state machine and write rules of an emulation profile; null for plain simulator profiles.</summary>
+    public DeviceRuntime? Runtime { get; }
+
+    /// <summary>
+    /// Replays a recorded conversation instead of executing requests (PLAN.md §3.3 record &amp; replay).
+    /// Used by <see cref="ModbusSimulator"/>; the device still keeps its counters.
+    /// </summary>
+    public ReplayScript? Replay { get; set; }
+
+    /// <summary>
+    /// Like switching the device off and on: counters, event log and listen-only mode cleared, volatile
+    /// points back to their start values, the state machine back to its initial state.
+    /// </summary>
+    public void PowerCycle()
+    {
+        lock (_lock)
+        {
+            ListenOnly = false;
+            Counters.Clear();
+            EventCounter = 0;
+            DiagnosticRegister = 0;
+            AsciiDelimiter = (byte)'\n';
+            _events.Clear();
+            ExceptionStatus = Profile.Identity.ExceptionStatus;
+            Runtime?.PowerCycle();
+        }
+    }
     public DiagnosticCounters Counters { get; } = new();
 
     /// <summary>FC 08 sub-function 04 puts the device in listen-only mode; only Restart Communications gets it out.</summary>
@@ -118,6 +148,9 @@ public sealed class SimulatedDevice
 
     // ---------------- bus-level observations (called for every frame on the device's port) ----------------
 
+    /// <summary>A request addressed to this device was answered from the replay script.</summary>
+    public void ObserveReplayed() { lock (_lock) Counters.ServerMessages++; }
+
     /// <summary>A valid frame was seen on the bus, whatever its address.</summary>
     public void ObserveBusMessage() { lock (_lock) Counters.BusMessages++; }
 
@@ -142,6 +175,28 @@ public sealed class SimulatedDevice
     {
         var pduCopy = pdu.ToArray();
         lock (_lock)
+        {
+            if (Runtime is null) return ProcessCore(pduCopy, broadcast, forcedException);
+
+            // State changes and write side effects the request caused go into the reply's note.
+            List<string>? notes = null;
+            void Collect(string n) => (notes ??= []).Add(n);
+            Runtime.Note += Collect;
+            DeviceReply reply;
+            try
+            {
+                reply = ProcessCore(pduCopy, broadcast, forcedException);
+            }
+            finally
+            {
+                Runtime.Note -= Collect;
+            }
+            return notes is null ? reply : reply with { Note = string.Join(" ", reply.Note is null ? notes : [reply.Note, .. notes]) };
+        }
+    }
+
+    private DeviceReply ProcessCore(byte[] pduCopy, bool broadcast, byte? forcedException)
+    {
         {
             Counters.ServerMessages++;
             AddEvent((byte)(CommEvent.Receive
@@ -235,6 +290,13 @@ public sealed class SimulatedDevice
         if (link.MaxQuantity?.TryGetValue(fc, out var max) == true && Quantity(request) is { } qty && qty > max)
             return (Exception(fc, ExceptionCode.IllegalDataValue), $"Quantity {qty} is over this device's limit of {max}.");
 
+        if (Runtime is { } runtime)
+        {
+            runtime.Refresh();
+            if (runtime.StateException is { } busy)
+                return (Exception(fc, busy), $"State {runtime.State} answers every request with exception {(byte)busy:X2}.");
+        }
+
         try
         {
             return (Handle(request).ToPdu(), null);
@@ -258,7 +320,21 @@ public sealed class SimulatedDevice
     {
         if (Data.Check(table, start, count, write, Profile.Link.ReadOnlyWriteException) is { } error)
             throw new ServerException(error.Code, error.Message);
+        if (Runtime?.CheckAccess(table, start, count, write) is { } partial)
+            throw new ServerException(partial.Code, partial.Message);
     }
+
+    /// <summary>Range checks and clamping of the profile's points, before a register write.</summary>
+    private ushort[] Filter(DataTable table, ushort start, ushort[] values)
+    {
+        if (Runtime is null) return values;
+        var copy = (ushort[])values.Clone();
+        if (Runtime.FilterWrite(table, start, copy) is { } error)
+            throw new ServerException(error.Code, error.Message);
+        return copy;
+    }
+
+    private void AfterWrite(DataTable table, ushort start, int count) => Runtime?.AfterWrite(table, start, count);
 
     private ModbusResponse Handle(ModbusRequest request)
     {
@@ -279,25 +355,31 @@ public sealed class SimulatedDevice
             case WriteSingleCoilRequest w:
                 Require(DataTable.Coils, w.Address, 1, write: true);
                 Data.WriteBits(DataTable.Coils, w.Address, [w.Value]);
+                AfterWrite(DataTable.Coils, w.Address, 1);
                 return new WriteSingleCoilResponse(w.Address, w.RawValue);
             case WriteSingleRegisterRequest w:
                 Require(DataTable.HoldingRegisters, w.Address, 1, write: true);
-                Data.WriteRegisters(DataTable.HoldingRegisters, w.Address, [w.Value]);
+                Data.WriteRegisters(DataTable.HoldingRegisters, w.Address, Filter(DataTable.HoldingRegisters, w.Address, [w.Value]));
+                AfterWrite(DataTable.HoldingRegisters, w.Address, 1);
                 return new WriteSingleRegisterResponse(w.Address, w.Value);
             case WriteMultipleCoilsRequest w:
                 Require(DataTable.Coils, w.StartAddress, w.Values.Length, write: true);
                 Data.WriteBits(DataTable.Coils, w.StartAddress, w.Values);
+                AfterWrite(DataTable.Coils, w.StartAddress, w.Values.Length);
                 return new WriteMultipleCoilsResponse(w.StartAddress, (ushort)w.Values.Length);
             case WriteMultipleRegistersRequest w:
                 Require(DataTable.HoldingRegisters, w.StartAddress, w.Values.Length, write: true);
-                Data.WriteRegisters(DataTable.HoldingRegisters, w.StartAddress, w.Values);
+                Data.WriteRegisters(DataTable.HoldingRegisters, w.StartAddress, Filter(DataTable.HoldingRegisters, w.StartAddress, w.Values));
+                AfterWrite(DataTable.HoldingRegisters, w.StartAddress, w.Values.Length);
                 return new WriteMultipleRegistersResponse(w.StartAddress, (ushort)w.Values.Length);
             case MaskWriteRegisterRequest m:
             {
                 Require(DataTable.HoldingRegisters, m.Address, 1, write: false);
                 Require(DataTable.HoldingRegisters, m.Address, 1, write: true);
-                lock (Data.SyncRoot)
-                    Data.Set(DataTable.HoldingRegisters, m.Address, m.Apply(Data.Get(DataTable.HoldingRegisters, m.Address)));
+                // The runtime takes its own lock; don't hold the data lock while calling it (live edits lock the other way round).
+                var masked = Filter(DataTable.HoldingRegisters, m.Address, [m.Apply(Data.Get(DataTable.HoldingRegisters, m.Address))]);
+                Data.Set(DataTable.HoldingRegisters, m.Address, masked[0]);
+                AfterWrite(DataTable.HoldingRegisters, m.Address, 1);
                 return new MaskWriteRegisterResponse(m.Address, m.AndMask, m.OrMask);
             }
             case ReadWriteMultipleRegistersRequest rw:
@@ -305,11 +387,15 @@ public sealed class SimulatedDevice
                 // Both ranges are checked before anything is written; the write happens before the read [MB-AP] §6.17.
                 Require(DataTable.HoldingRegisters, rw.WriteStartAddress, rw.WriteValues.Length, write: true);
                 Require(DataTable.HoldingRegisters, rw.ReadStartAddress, rw.ReadQuantity, write: false);
+                var values = Filter(DataTable.HoldingRegisters, rw.WriteStartAddress, rw.WriteValues);
+                ushort[] read;
                 lock (Data.SyncRoot)
                 {
-                    Data.WriteRegisters(DataTable.HoldingRegisters, rw.WriteStartAddress, rw.WriteValues);
-                    return new ReadWriteMultipleRegistersResponse(Data.ReadRegisters(DataTable.HoldingRegisters, rw.ReadStartAddress, rw.ReadQuantity));
+                    Data.WriteRegisters(DataTable.HoldingRegisters, rw.WriteStartAddress, values);
+                    read = Data.ReadRegisters(DataTable.HoldingRegisters, rw.ReadStartAddress, rw.ReadQuantity);
                 }
+                AfterWrite(DataTable.HoldingRegisters, rw.WriteStartAddress, values.Length);
+                return new ReadWriteMultipleRegistersResponse(read);
             }
             case ReadFifoQueueRequest q:
             {

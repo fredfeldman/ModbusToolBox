@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Modbus Tool Box plant file",
+  "description": "Emulated devices on TCP, UDP and serial endpoints, run with \u0027mbtb emulate plant.json\u0027.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "endpoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tcp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "udp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serial": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "baudRate": {
+            "type": "integer"
+          },
+          "parity": {
+            "type": "string"
+          },
+          "dataBits": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stopBits": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "framing": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unknownUnit": {
+            "type": "string"
+          },
+          "faults": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "unit": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "profile": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "replay": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "replayUnit": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "replayFallback": {
+                  "type": "boolean"
+                },
+                "faults": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "values": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "state": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "framingMode": {
+            "enum": [
+              "rtu",
+              "ascii",
+              "tcp"
+            ]
+          }
+        }
+      }
+    },
+    "$schema": {
+      "type": "string"
+    }
+  }
+}

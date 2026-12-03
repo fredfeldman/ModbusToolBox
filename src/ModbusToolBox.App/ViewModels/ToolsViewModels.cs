@@ -267,7 +267,7 @@ public sealed partial class ConverterViewModel : ObservableObject
 }
 
 /// <summary>Root view model for the main window.</summary>
-public sealed class MainViewModel : IAsyncDisposable
+public sealed class MainViewModel : IAsyncDisposable, System.ComponentModel.INotifyPropertyChanged
 {
     public MainViewModel(IUiDispatcher ui)
     {
@@ -277,7 +277,34 @@ public sealed class MainViewModel : IAsyncDisposable
         Converter = new ConverterViewModel();
         Monitor = new MonitorViewModel(ui);
         Discovery = new DiscoveryViewModel(ui);
+        Emulation = new EmulationViewModel(ui);
+        ProfileEditor = new ProfileEditorViewModel();
+        ProfileEditor.EmulateRequested += path =>
+        {
+            Emulation.UsePlant = false;
+            Emulation.ProfilePath = path;
+            SelectedTab = 2;
+        };
     }
+
+    /// <summary>Index of the tab on screen (the profile editor switches to Emulation).</summary>
+    public int SelectedTab
+    {
+        get => _selectedTab;
+        set
+        {
+            if (_selectedTab == value) return;
+            _selectedTab = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(SelectedTab)));
+        }
+    }
+
+    private int _selectedTab;
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    public EmulationViewModel Emulation { get; }
+    public ProfileEditorViewModel ProfileEditor { get; }
 
     public MasterViewModel Master { get; }
     public SimulatorViewModel Simulator { get; }
@@ -292,5 +319,6 @@ public sealed class MainViewModel : IAsyncDisposable
         await Discovery.DisposeAsync();
         await Monitor.DisposeAsync();
         await Simulator.DisposeAsync();
+        await Emulation.DisposeAsync();
     }
 }

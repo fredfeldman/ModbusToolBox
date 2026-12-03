@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using ModbusToolBox.Engine.Emulation;
 using ModbusToolBox.Framing;
 using ModbusToolBox.Protocol;
 using ModbusToolBox.Transport;
@@ -132,28 +133,91 @@ public sealed class ModbusSimulator
 
         if (framing != FramingMode.Tcp && frame.UnitId == ModbusLimits.BroadcastAddress)
         {
-            foreach (var d in devices) d.Process(pdu, broadcast: true);
-            Raise(activity with { Broadcast = true, Note = $"Broadcast to {devices.Length} device(s); no reply [MB-SL]." });
+            // A device with the answers-broadcast quirk replies anyway, from its own address.
+            SimulatedDevice? answering = null;
+            foreach (var d in devices)
+            {
+                if (answering is null && d.Replay is null && d.Profile.HasQuirk(QuirkKind.AnswersBroadcast)) answering = d;
+                else d.Process(pdu, broadcast: true);
+            }
+            if (answering is null)
+            {
+                Raise(activity with { Broadcast = true, Note = $"Broadcast to {devices.Length} device(s); no reply [MB-SL]." });
+                return NoReply;
+            }
+            var quirkReply = answering.Process(pdu, broadcast: false);
+            if (quirkReply.ResponsePdu is null)
+            {
+                Raise(activity with { Broadcast = true, Note = quirkReply.Note });
+                return NoReply;
+            }
+            var broadcastFaults = Faults.Select(answering.UnitId, pdu[0], request);
+            var broadcastPlan = BuildReply(quirkReply.ResponsePdu, answering.UnitId, null, framing, broadcastFaults, ReplyDelay(answering, request), canClose, out var bNote);
+            Raise(activity with
+            {
+                Broadcast = true,
+                ResponsePdu = quirkReply.ResponsePdu,
+                ResponseAdu = broadcastPlan.Steps.Count > 0 ? [.. broadcastPlan.Steps.SelectMany(s => s.Data)] : null,
+                Faults = broadcastFaults,
+                Note = Join(Join($"Quirk: unit {answering.UnitId} answers broadcasts (breaks [MB-SL]).", quirkReply.Note), bNote),
+            });
+            return broadcastPlan;
+        }
+
+        var device = Route(frame.UnitId, framing, devices, out var routeNote);
+        if (device is null && routeNote is not null)
+        {
+            Raise(activity with { Note = routeNote });
             return NoReply;
         }
 
-        _devices.TryGetValue(frame.UnitId, out var device);
-        if (device is null && framing == FramingMode.Tcp && frame.UnitId is 0 or 0xFF && devices.Length == 1)
-            device = devices[0]; // [MB-TCP]: 0xFF (or 0) addresses the server itself when there's no gateway behind it
+        if (device is not null && TooSoon(device, frame.TimestampUs) is { } gapNote)
+        {
+            Raise(activity with { Note = gapNote });
+            return NoReply;
+        }
 
         var faults = Faults.Select(frame.UnitId, pdu[0], request);
         byte[]? responsePdu;
         string? note;
         TimeSpan delay = TimeSpan.Zero;
-        if (device is not null)
+        if (device?.Replay is { } replay && replay.Next(pdu) is var recorded
+            && (recorded is not null || replay.Unmatched == ReplayUnmatched.NoReply))
+        {
+            device.ObserveReplayed();
+            var replayDelay = replay.KeepTiming && recorded is not null ? TimeSpan.FromMilliseconds(recorded.DelayMs) : TimeSpan.Zero;
+            if (recorded is null || recorded.NoReply)
+            {
+                Raise(activity with { Note = recorded is null ? "Replay: no recorded exchange matches this request; no reply." : "Replay: the device didn't answer this in the recording." });
+                return NoReply;
+            }
+            if (recorded.RawResponse is { } raw)
+            {
+                if (framing == FramingMode.Tcp)
+                {
+                    Raise(activity with { Note = "Replay: the recording has a garbled reply here, which can't be sent over MBAP; no reply." });
+                    return NoReply;
+                }
+                Raise(activity with { ResponseAdu = raw, Note = $"Replay: garbled reply as recorded ({raw.Length} bytes)." });
+                return new ReplyPlan([(replayDelay, raw)], false);
+            }
+            responsePdu = recorded.ResponsePdu;
+            note = $"Replay: exchange {replay.Position} of {replay.Exchanges.Count}.";
+            delay = replayDelay;
+        }
+        else if (device is not null)
         {
             var forced = faults.FirstOrDefault(f => f.Kind == FaultKind.Exception) is { } ex ? (byte?)ex.Parameter : null;
             var reply = device.Process(pdu, broadcast: false, forced);
             responsePdu = reply.ResponsePdu;
-            note = reply.Note;
-            var behaviour = device.Profile.Link;
-            var jitter = behaviour.ReplyDelayJitterMs > 0 ? _random.Next(behaviour.ReplyDelayJitterMs + 1) : 0;
-            delay = TimeSpan.FromMilliseconds(behaviour.ReplyDelayMs + jitter);
+            note = Join(routeNote, reply.Note);
+            delay = ReplyDelay(device, request);
+            if (request is not null && device.Profile.GetQuirk(QuirkKind.ExtraWriteDelay) is { } slow && IsWrite(request))
+                note = Join(note, $"Quirk: {slow.Value} ms extra after a write.");
+            if (responsePdu is not null && device.Profile.GetQuirk(QuirkKind.WrongByteCountAbove) is { } wbc
+                && request is ReadRegistersRequest or ReadBitsRequest && QuantityOf(request) > wbc.Value
+                && (responsePdu = (byte[])responsePdu.Clone()) is { } copy && ApplyWrongByteCount(copy))
+                note = Join(note, $"Quirk: byte count off by one above {wbc.Value} (breaks [MB-AP]).");
         }
         else if (framing == FramingMode.Tcp && UnknownUnit != UnknownUnitPolicy.Ignore)
         {
@@ -187,6 +251,71 @@ public sealed class ModbusSimulator
     }
 
     private static string? Join(string? a, string? b) => a is null ? b : b is null ? a : $"{a} {b}";
+
+    private readonly ConcurrentDictionary<byte, long> _lastRequestUs = new();
+
+    /// <summary>Which device answers a frame, including the Unit ID quirks of emulated devices.</summary>
+    private SimulatedDevice? Route(byte unit, FramingMode framing, SimulatedDevice[] devices, out string? note)
+    {
+        note = null;
+        _devices.TryGetValue(unit, out var device);
+        if (framing != FramingMode.Tcp) return device;
+
+        if (device?.Profile.GetQuirk(QuirkKind.AcceptedUnitIds) is { Units: { } accepted } && !accepted.Contains(unit))
+        {
+            note = $"Quirk: unit {device.UnitId} only answers Unit ID {string.Join(" or ", accepted)}; ignored.";
+            return null;
+        }
+        if (device is not null) return device;
+
+        if (devices.FirstOrDefault(d => d.Profile.GetQuirk(QuirkKind.AcceptedUnitIds)?.Units?.Contains(unit) == true) is { } picky)
+        {
+            note = $"Quirk: unit {picky.UnitId} answers Unit ID {unit}.";
+            return picky;
+        }
+        if (devices.FirstOrDefault(d => d.Profile.HasQuirk(QuirkKind.IgnoresUnitId)) is { } careless)
+        {
+            note = $"Quirk: unit {careless.UnitId} ignores the Unit ID and answers {unit} too.";
+            return careless;
+        }
+        // [MB-TCP]: 0xFF (or 0) addresses the server itself when there's no gateway behind it
+        if (unit is 0 or 0xFF && devices.Length == 1)
+        {
+            if (devices[0].Profile.GetQuirk(QuirkKind.AcceptedUnitIds) is not { Units: { } only }) return devices[0];
+            note = $"Quirk: unit {devices[0].UnitId} only answers Unit ID {string.Join(" or ", only)}; ignored.";
+        }
+        return null;
+    }
+
+    /// <summary>A note when the request came sooner after the previous one than the device can take.</summary>
+    private string? TooSoon(SimulatedDevice device, long timestampUs)
+    {
+        var gapMs = device.Profile.Link.MinRequestGapMs;
+        if (gapMs > 0 && _lastRequestUs.TryGetValue(device.UnitId, out var last) && timestampUs - last < gapMs * 1000L)
+            return $"Only {(timestampUs - last) / 1000.0:0.#} ms after the previous request; this device needs {gapMs} ms and ignores it.";
+        _lastRequestUs[device.UnitId] = timestampUs;
+        return null;
+    }
+
+    private TimeSpan ReplyDelay(SimulatedDevice device, ModbusRequest? request)
+    {
+        var link = device.Profile.Link;
+        var ms = link.ReplyDelayMs + (link.ReplyDelayJitterMs > 0 ? _random.Next(link.ReplyDelayJitterMs + 1) : 0);
+        if (request is not null && IsWrite(request) && device.Profile.GetQuirk(QuirkKind.ExtraWriteDelay) is { } slow)
+            ms += slow.Value;
+        return TimeSpan.FromMilliseconds(ms);
+    }
+
+    private static bool IsWrite(ModbusRequest request) => request is WriteSingleCoilRequest or WriteSingleRegisterRequest
+        or WriteMultipleCoilsRequest or WriteMultipleRegistersRequest or MaskWriteRegisterRequest
+        or ReadWriteMultipleRegistersRequest or WriteFileRecordRequest;
+
+    private static int QuantityOf(ModbusRequest request) => request switch
+    {
+        ReadRegistersRequest r => r.Quantity,
+        ReadBitsRequest r => r.Quantity,
+        _ => 0,
+    };
 
     /// <summary>Encodes the reply ADU and applies the frame-level faults.</summary>
     internal static ReplyPlan BuildReply(byte[] responsePdu, byte unitId, ushort? transactionId, FramingMode framing,
@@ -285,6 +414,12 @@ public sealed class ModbusSimulator
 
     private void Raise(SimulatorActivity a) => Activity?.Invoke(a);
 
+    private int? IdleDisconnectSeconds()
+    {
+        var values = _devices.Values.Select(d => d.Profile.GetQuirk(QuirkKind.IdleDisconnect)?.Value).Where(v => v > 0).ToList();
+        return values.Count > 0 ? values.Min() : null;
+    }
+
     // ---------------- links ----------------
 
     private static IFrameParser NewParser(FramingMode framing, SerialTiming? timing) => framing switch
@@ -308,7 +443,26 @@ public sealed class ModbusSimulator
             while (!ct.IsCancellationRequested)
             {
                 ReceivedChunk chunk;
-                if (parser is RtuStreamParser rtu && timing is not null)
+                if (canClose && IdleDisconnectSeconds() is { } idleSeconds)
+                {
+                    // Quirk: the device drops connections that stay quiet too long.
+                    using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    idle.CancelAfter(TimeSpan.FromSeconds(idleSeconds));
+                    try
+                    {
+                        chunk = await link.ReceiveAsync(idle.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, name)
+                        {
+                            Note = $"Quirk: connection closed after {idleSeconds} s without a request.",
+                        });
+                        await link.CloseAsync().ConfigureAwait(false);
+                        return;
+                    }
+                }
+                else if (parser is RtuStreamParser rtu && timing is not null)
                 {
                     // Poll so a partial frame followed by silence is reported promptly.
                     using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -402,6 +556,16 @@ public sealed class ModbusSimulator
                 while (true)
                 {
                     var client = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
+                    if (!connections.IsEmpty && _devices.Values.FirstOrDefault(d => d.Profile.HasQuirk(QuirkKind.SingleTcpClient)) is { } single)
+                    {
+                        var who = client.Client.RemoteEndPoint?.ToString() ?? "client";
+                        client.Dispose();
+                        Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, $"TCP {who}")
+                        {
+                            Note = $"Quirk: unit {single.UnitId} accepts only one TCP client; connection closed.",
+                        });
+                        continue;
+                    }
                     var conn = new TcpServerConnection(client);
                     Raise(new SimulatorActivity(ActivityKind.Connected, MonotonicClock.NowUs, conn.Description));
                     connections[conn] = Task.Run(async () =>

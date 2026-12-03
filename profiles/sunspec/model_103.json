@@ -1,0 +1,76 @@
+{
+  "id": 103,
+  "comments": [
+    "Written for Modbus Tool Box from the SunSpec three-phase inverter model (model 103, integer + scale factor, length 50).",
+    "Check against the official definition in the SunSpec models repository before relying on details."
+  ],
+  "group": {
+    "name": "inverter",
+    "type": "group",
+    "label": "Inverter (Three Phase)",
+    "points": [
+      { "name": "ID", "value": 103, "label": "Model ID", "mandatory": "M", "static": "S", "size": 1, "type": "uint16" },
+      { "name": "L", "label": "Model Length", "mandatory": "M", "static": "S", "size": 1, "type": "uint16" },
+      { "name": "A", "label": "Amps", "mandatory": "M", "size": 1, "sf": "A_SF", "units": "A", "type": "uint16" },
+      { "name": "AphA", "label": "Amps PhaseA", "mandatory": "M", "size": 1, "sf": "A_SF", "units": "A", "type": "uint16" },
+      { "name": "AphB", "label": "Amps PhaseB", "mandatory": "M", "size": 1, "sf": "A_SF", "units": "A", "type": "uint16" },
+      { "name": "AphC", "label": "Amps PhaseC", "mandatory": "M", "size": 1, "sf": "A_SF", "units": "A", "type": "uint16" },
+      { "name": "A_SF", "mandatory": "M", "size": 1, "type": "sunssf" },
+      { "name": "PPVphAB", "label": "Phase Voltage AB", "size": 1, "sf": "V_SF", "units": "V", "type": "uint16" },
+      { "name": "PPVphBC", "label": "Phase Voltage BC", "size": 1, "sf": "V_SF", "units": "V", "type": "uint16" },
+      { "name": "PPVphCA", "label": "Phase Voltage CA", "size": 1, "sf": "V_SF", "units": "V", "type": "uint16" },
+      { "name": "PhVphA", "label": "Phase Voltage AN", "mandatory": "M", "size": 1, "sf": "V_SF", "units": "V", "type": "uint16" },
+      { "name": "PhVphB", "label": "Phase Voltage BN", "mandatory": "M", "size": 1, "sf": "V_SF", "units": "V", "type": "uint16" },
+      { "name": "PhVphC", "label": "Phase Voltage CN", "mandatory": "M", "size": 1, "sf": "V_SF", "units": "V", "type": "uint16" },
+      { "name": "V_SF", "mandatory": "M", "size": 1, "type": "sunssf" },
+      { "name": "W", "label": "Watts", "mandatory": "M", "size": 1, "sf": "W_SF", "units": "W", "type": "int16" },
+      { "name": "W_SF", "mandatory": "M", "size": 1, "type": "sunssf" },
+      { "name": "Hz", "label": "Hz", "mandatory": "M", "size": 1, "sf": "Hz_SF", "units": "Hz", "type": "uint16" },
+      { "name": "Hz_SF", "mandatory": "M", "size": 1, "type": "sunssf" },
+      { "name": "VA", "label": "VA", "size": 1, "sf": "VA_SF", "units": "VA", "type": "int16" },
+      { "name": "VA_SF", "size": 1, "type": "sunssf" },
+      { "name": "VAr", "label": "VAr", "size": 1, "sf": "VAr_SF", "units": "var", "type": "int16" },
+      { "name": "VAr_SF", "size": 1, "type": "sunssf" },
+      { "name": "PF", "label": "PF", "size": 1, "sf": "PF_SF", "units": "Pct", "type": "int16" },
+      { "name": "PF_SF", "size": 1, "type": "sunssf" },
+      { "name": "WH", "label": "WattHours", "mandatory": "M", "size": 2, "sf": "WH_SF", "units": "Wh", "type": "acc32" },
+      { "name": "WH_SF", "mandatory": "M", "size": 1, "type": "sunssf" },
+      { "name": "DCA", "label": "DC Amps", "size": 1, "sf": "DCA_SF", "units": "A", "type": "uint16" },
+      { "name": "DCA_SF", "size": 1, "type": "sunssf" },
+      { "name": "DCV", "label": "DC Voltage", "size": 1, "sf": "DCV_SF", "units": "V", "type": "uint16" },
+      { "name": "DCV_SF", "size": 1, "type": "sunssf" },
+      { "name": "DCW", "label": "DC Watts", "size": 1, "sf": "DCW_SF", "units": "W", "type": "int16" },
+      { "name": "DCW_SF", "size": 1, "type": "sunssf" },
+      { "name": "TmpCab", "label": "Cabinet Temperature", "mandatory": "M", "size": 1, "sf": "Tmp_SF", "units": "C", "type": "int16" },
+      { "name": "TmpSnk", "label": "Heat Sink Temperature", "size": 1, "sf": "Tmp_SF", "units": "C", "type": "int16" },
+      { "name": "TmpTrns", "label": "Transformer Temperature", "size": 1, "sf": "Tmp_SF", "units": "C", "type": "int16" },
+      { "name": "TmpOt", "label": "Other Temperature", "size": 1, "sf": "Tmp_SF", "units": "C", "type": "int16" },
+      { "name": "Tmp_SF", "mandatory": "M", "size": 1, "type": "sunssf" },
+      {
+        "name": "St", "label": "Operating State", "mandatory": "M", "size": 1, "type": "enum16",
+        "symbols": [
+          { "name": "OFF", "value": 1 }, { "name": "SLEEPING", "value": 2 }, { "name": "STARTING", "value": 3 },
+          { "name": "MPPT", "value": 4 }, { "name": "THROTTLED", "value": 5 }, { "name": "SHUTTING_DOWN", "value": 6 },
+          { "name": "FAULT", "value": 7 }, { "name": "STANDBY", "value": 8 }
+        ]
+      },
+      { "name": "StVnd", "label": "Vendor Operating State", "size": 1, "type": "enum16" },
+      {
+        "name": "Evt1", "label": "Event1", "mandatory": "M", "size": 2, "type": "bitfield32",
+        "symbols": [
+          { "name": "GROUND_FAULT", "value": 0 }, { "name": "DC_OVER_VOLT", "value": 1 }, { "name": "AC_DISCONNECT", "value": 2 },
+          { "name": "DC_DISCONNECT", "value": 3 }, { "name": "GRID_DISCONNECT", "value": 4 }, { "name": "CABINET_OPEN", "value": 5 },
+          { "name": "MANUAL_SHUTDOWN", "value": 6 }, { "name": "OVER_TEMP", "value": 7 }, { "name": "OVER_FREQUENCY", "value": 8 },
+          { "name": "UNDER_FREQUENCY", "value": 9 }, { "name": "AC_OVER_VOLT", "value": 10 }, { "name": "AC_UNDER_VOLT", "value": 11 },
+          { "name": "BLOWN_STRING_FUSE", "value": 12 }, { "name": "UNDER_TEMP", "value": 13 }, { "name": "MEMORY_LOSS", "value": 14 },
+          { "name": "HW_TEST_FAILURE", "value": 15 }
+        ]
+      },
+      { "name": "Evt2", "label": "Event Bitfield 2", "mandatory": "M", "size": 2, "type": "bitfield32" },
+      { "name": "EvtVnd1", "label": "Vendor Event Bitfield 1", "size": 2, "type": "bitfield32" },
+      { "name": "EvtVnd2", "label": "Vendor Event Bitfield 2", "size": 2, "type": "bitfield32" },
+      { "name": "EvtVnd3", "label": "Vendor Event Bitfield 3", "size": 2, "type": "bitfield32" },
+      { "name": "EvtVnd4", "label": "Vendor Event Bitfield 4", "size": 2, "type": "bitfield32" }
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ModbusToolBox.Engine.Emulation;
 using ModbusToolBox.Protocol;
 
 namespace ModbusToolBox.Engine.Simulation;
@@ -16,13 +17,23 @@ public enum PointAccess { ReadWrite, ReadOnly, WriteOnly }
 /// </summary>
 public sealed record DeviceProfile
 {
-    public const int CurrentSchemaVersion = 1;
+    /// <summary>1: M3 simulator profiles. 2: M7 emulation (points, state machine, write rules, quirks); 1 still loads.</summary>
+    public const int CurrentSchemaVersion = 2;
 
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public string Name { get; init; } = "Generic device";
     public string? Description { get; init; }
     public DeviceIdentity Identity { get; init; } = new();
     public LinkBehaviour Link { get; init; } = new();
+
+    /// <summary>Where the map came from: "vendor manual", "learned from device", "SunSpec models", …</summary>
+    public string? Source { get; init; }
+
+    /// <summary>How the profile was checked against the real device, if it was.</summary>
+    public string? Checked { get; init; }
+
+    /// <summary>A draft (e.g. learned) that hasn't been verified against the real device yet.</summary>
+    public bool Draft { get; init; }
 
     /// <summary>Address ranges that exist. Addresses outside every block give exception 02.</summary>
     public List<RegisterBlock> Blocks { get; init; } = [];
@@ -32,6 +43,35 @@ public sealed record DeviceProfile
 
     /// <summary>FIFO queues for FC 24 [MB-AP] §6.18, keyed by the FIFO pointer address.</summary>
     public List<FifoDefinition> Fifos { get; init; } = [];
+
+    /// <summary>Named, typed values. Each point's addresses also exist in the map with the point's access.</summary>
+    public List<PointDefinition> Points { get; init; } = [];
+
+    public StateMachineDefinition? StateMachine { get; init; }
+
+    /// <summary>Side effects of writes (command registers, latches, self-clearing bits).</summary>
+    public List<WriteRule> OnWrite { get; init; } = [];
+
+    /// <summary>Known non-compliant behaviour of the real device.</summary>
+    public List<Quirk> Quirks { get; init; } = [];
+
+    /// <summary>Folder of the file the profile was loaded from; playback CSV paths are relative to it.</summary>
+    [JsonIgnore]
+    public string? BaseDirectory { get; init; }
+
+    public bool HasQuirk(QuirkKind kind) => Quirks.Any(q => q.Kind == kind);
+
+    public Quirk? GetQuirk(QuirkKind kind) => Quirks.FirstOrDefault(q => q.Kind == kind);
+
+    /// <summary>The blocks the data store is built from: <see cref="Blocks"/> plus one block per point.</summary>
+    public IEnumerable<RegisterBlock> AllBlocks() => Blocks.Concat(Points.Select(p => new RegisterBlock
+    {
+        Table = p.Table,
+        Start = p.Address,
+        Count = p.Width,
+        Access = p.Access,
+        Name = p.Name,
+    }));
 
     /// <summary>
     /// A device that implements every public function code over the whole address space:
@@ -55,11 +95,39 @@ public sealed record DeviceProfile
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver { Modifiers = { SkipDefaults } },
+    };
+
+    /// <summary>
+    /// Keeps files short and diff-friendly: a property is left out when it equals the value a new object
+    /// has (its initializer), so it reads back the same. A null where the default isn't null is written
+    /// as null, so it reads back as null. The schema version is always written.
+    /// </summary>
+    private static void SkipDefaults(System.Text.Json.Serialization.Metadata.JsonTypeInfo info)
+    {
+        if (info.Kind != System.Text.Json.Serialization.Metadata.JsonTypeInfoKind.Object
+            || info.Type.Namespace?.StartsWith("ModbusToolBox", StringComparison.Ordinal) != true
+            || info.Type.GetConstructor(Type.EmptyTypes) is null)
+            return;
+        var defaults = Activator.CreateInstance(info.Type)!;
+        foreach (var p in info.Properties)
+        {
+            if (p.Get is not { } get || p.Name == "schemaVersion") continue;
+            var fallback = get(defaults);
+            p.ShouldSerialize = (_, value) => !SameAsDefault(value, fallback);
+        }
+    }
+
+    private static bool SameAsDefault(object? value, object? fallback) => (value, fallback) switch
+    {
+        (null, null) => true,
+        (System.Collections.ICollection a, System.Collections.ICollection b) => a.Count == 0 && b.Count == 0,
+        (System.Collections.ICollection a, null) => a.Count == 0,
+        _ => Equals(value, fallback),
     };
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
@@ -70,17 +138,14 @@ public sealed record DeviceProfile
                       ?? throw new FormatException("Profile JSON is empty.");
         if (profile.SchemaVersion > CurrentSchemaVersion)
             throw new FormatException($"Profile schema version {profile.SchemaVersion} is newer than this tool supports ({CurrentSchemaVersion}).");
-        foreach (var b in profile.Blocks)
-        {
-            if (b.Count < 1 || b.Start + b.Count > 0x10000)
-                throw new FormatException($"Block '{b.Name}' ({b.Table} {b.Start}, count {b.Count}) runs outside 0–65535.");
-            if (b.Table is DataTable.DiscreteInputs or DataTable.InputRegisters && b.Access == PointAccess.WriteOnly)
-                throw new FormatException($"Block '{b.Name}': {b.Table} can't be write-only; Modbus has no function to write them.");
-        }
+        var errors = ProfileValidator.Validate(profile);
+        if (errors.Count > 0)
+            throw new FormatException(errors.Count == 1 ? errors[0] : $"{errors.Count} problems:{Environment.NewLine}  " + string.Join(Environment.NewLine + "  ", errors));
         return profile;
     }
 
-    public static DeviceProfile Load(string path) => FromJson(File.ReadAllText(path));
+    public static DeviceProfile Load(string path) =>
+        FromJson(File.ReadAllText(path)) with { BaseDirectory = Path.GetDirectoryName(Path.GetFullPath(path)) };
 
     public void Save(string path) => File.WriteAllText(path, ToJson());
 }
@@ -128,6 +193,20 @@ public sealed record LinkBehaviour
 
     /// <summary>Exception returned when a master writes a read-only point (devices differ: 02 or 03).</summary>
     public ExceptionCode ReadOnlyWriteException { get; init; } = ExceptionCode.IllegalDataAddress;
+
+    /// <summary>Exception for reading or writing only part of a whole-only point.</summary>
+    public ExceptionCode PartialAccessException { get; init; } = ExceptionCode.IllegalDataAddress;
+
+    /// <summary>Requests that arrive sooner than this after the previous one are ignored (the device isn't ready).</summary>
+    public int MinRequestGapMs { get; init; }
+
+    /// <summary>The device's factory slave address / Unit ID.</summary>
+    public byte? DefaultUnitId { get; init; }
+
+    /// <summary>Links the real device has: "rtu", "ascii", "tcp".</summary>
+    public List<string>? Transports { get; init; }
+
+    public SerialDefaults? Serial { get; init; }
 }
 
 /// <summary>A run of addresses in one table.</summary>

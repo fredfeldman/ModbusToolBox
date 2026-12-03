@@ -1,0 +1,73 @@
+{
+  "$schema": "../schemas/device-profile.schema.json",
+  "schemaVersion": 2,
+  "name": "Generic variable-frequency drive",
+  "description": "Control word, speed setpoint and ramp time; status, output frequency, current, DC bus and temperature. State machine Initialising (answers 06 Busy for 2 s after power-up) → Stopped → Starting → Running → Stopping, plus Fault. Writes get an extra 30 ms.",
+  "source": "Hand-made, modelled on the usual Modbus map of small VFDs (control word + setpoint, status block); not a specific product.",
+  "checked": "Loads, validates and runs its state machine (Emulation tests).",
+  "identity": {
+    "vendorName": "Generic",
+    "productCode": "VFD-7",
+    "majorMinorRevision": "2.10",
+    "productName": "Variable-frequency drive",
+    "modelName": "VFD-7 7.5 kW",
+    "serverIdHex": "56",
+    "additionalData": "VFD-7"
+  },
+  "link": {
+    "supportedFunctions": [3, 6, 8, 16, 43],
+    "maxQuantity": { "3": 16, "16": 8 },
+    "replyDelayMs": 8,
+    "replyDelayJitterMs": 4,
+    "readOnlyWriteException": "illegalDataValue",
+    "defaultUnitId": 1,
+    "transports": ["rtu"],
+    "serial": { "baudRate": 19200, "parity": "even" }
+  },
+  "points": [
+    { "name": "ControlWord", "address": 0, "description": "1 = start, 2 = stop, 4 = reset fault, 8 = simulate an overtemperature trip. Clears itself.",
+      "enum": { "0": "None", "1": "Start", "2": "Stop", "4": "Reset", "8": "Trip" } },
+    { "name": "SpeedSetpoint", "address": 1, "scale": 0.1, "unit": "Hz", "min": 0, "max": 60, "value": 50, "nonVolatile": true },
+    { "name": "RampTime", "address": 2, "scale": 0.1, "unit": "s", "min": 0.5, "max": 600, "outOfRange": "clamp", "value": 5, "nonVolatile": true,
+      "description": "Acceleration and deceleration time 0 → setpoint. Out-of-range writes are clamped." },
+
+    { "name": "StatusWord", "address": 10, "access": "readOnly",
+      "enum": { "0": "Stopped", "1": "Starting", "2": "Running", "3": "Stopping", "4": "Fault", "5": "Initialising" } },
+    { "name": "OutputFrequency", "address": 11, "scale": 0.1, "unit": "Hz", "access": "readOnly",
+      "source": { "kind": "formula", "formula": "state == \"Running\" ? SpeedSetpoint : state == \"Starting\" ? min(SpeedSetpoint, SpeedSetpoint * ts / RampTime) : state == \"Stopping\" ? max(0, SpeedSetpoint * (1 - ts / RampTime)) : 0" } },
+    { "name": "MotorCurrent", "address": 12, "scale": 0.1, "unit": "A", "access": "readOnly",
+      "source": { "kind": "formula", "formula": "OutputFrequency > 0 ? 2 + OutputFrequency / 60 * 12 + rand() * 0.3 : 0" } },
+    { "name": "DcBusVoltage", "address": 13, "unit": "V", "access": "readOnly", "value": 565,
+      "source": { "kind": "randomWalk", "min": 555, "max": 580, "step": 1, "periodMs": 500 } },
+    { "name": "DriveTemperature", "address": 14, "type": "s16", "scale": 0.1, "unit": "°C", "access": "readOnly",
+      "source": { "kind": "formula", "formula": "state == \"Fault\" ? 92 : 28 + MotorCurrent * 1.5" } },
+    { "name": "FaultCode", "address": 15, "access": "readOnly", "enum": { "0": "None", "31": "Overtemperature" } }
+  ],
+  "stateMachine": {
+    "point": "StatusWord",
+    "initial": "Initialising",
+    "states": [
+      { "name": "Initialising", "value": 5, "exception": "serverDeviceBusy" },
+      { "name": "Stopped", "value": 0, "set": { "FaultCode": 0 } },
+      { "name": "Starting", "value": 1 },
+      { "name": "Running", "value": 2 },
+      { "name": "Stopping", "value": 3 },
+      { "name": "Fault", "value": 4, "set": { "FaultCode": 31 } }
+    ],
+    "transitions": [
+      { "from": "Initialising", "to": "Stopped", "afterMs": 2000 },
+      { "from": "Starting", "to": "Running", "when": "ts >= RampTime" },
+      { "from": "Stopping", "to": "Stopped", "when": "ts >= RampTime" }
+    ]
+  },
+  "onWrite": [
+    { "point": "ControlWord", "whenValue": 1, "condition": "state == \"Stopped\" || state == \"Stopping\"", "actions": [ { "state": "Starting" } ] },
+    { "point": "ControlWord", "whenValue": 2, "condition": "state == \"Running\" || state == \"Starting\"", "actions": [ { "state": "Stopping" } ] },
+    { "point": "ControlWord", "whenValue": 4, "condition": "state == \"Fault\"", "actions": [ { "state": "Stopped" } ] },
+    { "point": "ControlWord", "whenValue": 8, "actions": [ { "state": "Fault" } ] },
+    { "point": "ControlWord", "actions": [ { "clear": true } ] }
+  ],
+  "quirks": [
+    { "kind": "extraWriteDelay", "value": 30, "note": "Writes go to EEPROM before the reply." }
+  ]
+}

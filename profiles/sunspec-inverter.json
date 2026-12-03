@@ -1,0 +1,570 @@
+{
+  "$schema": "../schemas/device-profile.schema.json",
+  "schemaVersion": 2,
+  "name": "SunSpec three-phase inverter",
+  "description": "SunSpec models 1 (Common) and 103 (three-phase inverter) at base address 40000, then the end model. AC power follows a 10-minute day curve up to 10 kW; currents, DC side, energy and temperatures follow it. Generated with mbtb sunspec, sources added by hand.",
+  "identity": {
+    "vendorName": "Generic",
+    "productCode": "Inverter-10k",
+    "majorMinorRevision": "1.0.0",
+    "vendorUrl": null,
+    "productName": "Inverter-10k",
+    "modelName": "Inverter-10k",
+    "userApplicationName": null,
+    "additionalData": "SN000001"
+  },
+  "link": {
+    "supportedFunctions": [
+      3,
+      6,
+      16,
+      17,
+      43
+    ],
+    "maxQuantity": {
+      "3": 125
+    }
+  },
+  "source": "SunSpec model definitions [SUNSPEC] (models 1 and 103 as written in profiles/sunspec)",
+  "checked": "Loads and gives the SunS marker, model chain and end model (Emulation tests). Not checked against a real inverter.",
+  "points": [
+    {
+      "name": "SunS",
+      "description": "SunSpec marker 0x5375 0x6E53 [SUNSPEC].",
+      "address": 40000,
+      "type": "ascii",
+      "size": 2,
+      "access": "readOnly",
+      "text": "SunS",
+      "nonVolatile": true
+    },
+    {
+      "name": "M1.ID",
+      "description": "Model ID",
+      "address": 40002,
+      "access": "readOnly",
+      "value": 1,
+      "nonVolatile": true
+    },
+    {
+      "name": "M1.L",
+      "description": "Model Length",
+      "address": 40003,
+      "access": "readOnly",
+      "value": 66,
+      "nonVolatile": true
+    },
+    {
+      "name": "M1.Mn",
+      "description": "Manufacturer",
+      "address": 40004,
+      "type": "ascii",
+      "size": 16,
+      "access": "readOnly",
+      "text": "Generic"
+    },
+    {
+      "name": "M1.Md",
+      "description": "Model",
+      "address": 40020,
+      "type": "ascii",
+      "size": 16,
+      "access": "readOnly",
+      "text": "Inverter-10k"
+    },
+    {
+      "name": "M1.Opt",
+      "description": "Options",
+      "address": 40036,
+      "type": "ascii",
+      "size": 8,
+      "access": "readOnly",
+      "text": "none"
+    },
+    {
+      "name": "M1.Vr",
+      "description": "Version",
+      "address": 40044,
+      "type": "ascii",
+      "size": 8,
+      "access": "readOnly",
+      "text": "1.0.0"
+    },
+    {
+      "name": "M1.SN",
+      "description": "Serial Number",
+      "address": 40052,
+      "type": "ascii",
+      "size": 16,
+      "access": "readOnly",
+      "text": "SN000001"
+    },
+    {
+      "name": "M1.DA",
+      "description": "Device Address",
+      "address": 40068,
+      "value": 1,
+      "nonVolatile": true
+    },
+    {
+      "name": "M1.Pad",
+      "description": "Pad",
+      "address": 40069,
+      "access": "readOnly",
+      "value": 32768
+    },
+    {
+      "name": "M103.ID",
+      "description": "Model ID",
+      "address": 40070,
+      "access": "readOnly",
+      "value": 103,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.L",
+      "description": "Model Length",
+      "address": 40071,
+      "access": "readOnly",
+      "value": 50,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.A",
+      "description": "Amps",
+      "unit": "A",
+      "address": 40072,
+      "scale": 0.01,
+      "access": "readOnly",
+      "value": 14.5,
+      "source": { "kind": "formula", "formula": "M103.W / 692.8" }
+    },
+    {
+      "name": "M103.AphA",
+      "description": "Amps PhaseA",
+      "unit": "A",
+      "address": 40073,
+      "scale": 0.01,
+      "access": "readOnly",
+      "value": 4.9,
+      "source": { "kind": "formula", "formula": "M103.A / 3 * 1.01" }
+    },
+    {
+      "name": "M103.AphB",
+      "description": "Amps PhaseB",
+      "unit": "A",
+      "address": 40074,
+      "scale": 0.01,
+      "access": "readOnly",
+      "value": 4.8,
+      "source": { "kind": "formula", "formula": "M103.A / 3" }
+    },
+    {
+      "name": "M103.AphC",
+      "description": "Amps PhaseC",
+      "unit": "A",
+      "address": 40075,
+      "scale": 0.01,
+      "access": "readOnly",
+      "value": 4.8,
+      "source": { "kind": "formula", "formula": "M103.A / 3 * 0.99" }
+    },
+    {
+      "name": "M103.A_SF",
+      "description": "A_SF",
+      "address": 40076,
+      "type": "s16",
+      "access": "readOnly",
+      "value": -2,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.PPVphAB",
+      "description": "Phase Voltage AB",
+      "unit": "V",
+      "address": 40077,
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 400
+    },
+    {
+      "name": "M103.PPVphBC",
+      "description": "Phase Voltage BC",
+      "unit": "V",
+      "address": 40078,
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 400
+    },
+    {
+      "name": "M103.PPVphCA",
+      "description": "Phase Voltage CA",
+      "unit": "V",
+      "address": 40079,
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 400
+    },
+    {
+      "name": "M103.PhVphA",
+      "description": "Phase Voltage AN",
+      "unit": "V",
+      "address": 40080,
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 230
+    },
+    {
+      "name": "M103.PhVphB",
+      "description": "Phase Voltage BN",
+      "unit": "V",
+      "address": 40081,
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 230
+    },
+    {
+      "name": "M103.PhVphC",
+      "description": "Phase Voltage CN",
+      "unit": "V",
+      "address": 40082,
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 230
+    },
+    {
+      "name": "M103.V_SF",
+      "description": "V_SF",
+      "address": 40083,
+      "type": "s16",
+      "access": "readOnly",
+      "value": -1,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.W",
+      "description": "Watts",
+      "unit": "W",
+      "address": 40084,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 10000,
+      "source": { "kind": "formula", "formula": "max(0, 10000 * sin(pi * (t % 600) / 600))" }
+    },
+    {
+      "name": "M103.W_SF",
+      "description": "W_SF",
+      "address": 40085,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 0,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.Hz",
+      "description": "Hz",
+      "unit": "Hz",
+      "address": 40086,
+      "scale": 0.01,
+      "access": "readOnly",
+      "value": 50,
+      "source": { "kind": "randomWalk", "min": 49.95, "max": 50.05, "step": 0.01, "periodMs": 1000 }
+    },
+    {
+      "name": "M103.Hz_SF",
+      "description": "Hz_SF",
+      "address": 40087,
+      "type": "s16",
+      "access": "readOnly",
+      "value": -2,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.VA",
+      "description": "VA",
+      "unit": "VA",
+      "address": 40088,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 10100,
+      "source": { "kind": "formula", "formula": "M103.W * 1.01" }
+    },
+    {
+      "name": "M103.VA_SF",
+      "description": "VA_SF",
+      "address": 40089,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 0,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.VAr",
+      "description": "VAr",
+      "unit": "var",
+      "address": 40090,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 300
+    },
+    {
+      "name": "M103.VAr_SF",
+      "description": "VAr_SF",
+      "address": 40091,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 0,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.PF",
+      "description": "PF",
+      "unit": "Pct",
+      "address": 40092,
+      "type": "s16",
+      "scale": 0.01,
+      "access": "readOnly",
+      "value": 99
+    },
+    {
+      "name": "M103.PF_SF",
+      "description": "PF_SF",
+      "address": 40093,
+      "type": "s16",
+      "access": "readOnly",
+      "value": -2,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.WH",
+      "description": "WattHours",
+      "unit": "Wh",
+      "address": 40094,
+      "type": "u32",
+      "access": "readOnly",
+      "value": 1234567,
+      "source": { "kind": "formula", "formula": "1234567 + 10000 * 600 / pi / 3600 * (floor(t / 600) * 2 + (1 - cos(pi * (t % 600) / 600)))" }
+    },
+    {
+      "name": "M103.WH_SF",
+      "description": "WH_SF",
+      "address": 40096,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 0,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.DCA",
+      "description": "DC Amps",
+      "unit": "A",
+      "address": 40097,
+      "scale": 0.01,
+      "access": "readOnly",
+      "value": 25,
+      "source": { "kind": "formula", "formula": "M103.DCW / 420" }
+    },
+    {
+      "name": "M103.DCA_SF",
+      "description": "DCA_SF",
+      "address": 40098,
+      "type": "s16",
+      "access": "readOnly",
+      "value": -2,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.DCV",
+      "description": "DC Voltage",
+      "unit": "V",
+      "address": 40099,
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 420
+    },
+    {
+      "name": "M103.DCV_SF",
+      "description": "DCV_SF",
+      "address": 40100,
+      "type": "s16",
+      "access": "readOnly",
+      "value": -1,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.DCW",
+      "description": "DC Watts",
+      "unit": "W",
+      "address": 40101,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 10500,
+      "source": { "kind": "formula", "formula": "M103.W / 0.97" }
+    },
+    {
+      "name": "M103.DCW_SF",
+      "description": "DCW_SF",
+      "address": 40102,
+      "type": "s16",
+      "access": "readOnly",
+      "value": 0,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.TmpCab",
+      "description": "Cabinet Temperature",
+      "unit": "C",
+      "address": 40103,
+      "type": "s16",
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 35,
+      "source": { "kind": "formula", "formula": "30 + M103.W / 1000" }
+    },
+    {
+      "name": "M103.TmpSnk",
+      "description": "Heat Sink Temperature",
+      "unit": "C",
+      "address": 40104,
+      "type": "s16",
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": 42,
+      "source": { "kind": "formula", "formula": "32 + M103.W / 600" }
+    },
+    {
+      "name": "M103.TmpTrns",
+      "description": "Transformer Temperature",
+      "unit": "C",
+      "address": 40105,
+      "type": "s16",
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": -3276.8
+    },
+    {
+      "name": "M103.TmpOt",
+      "description": "Other Temperature",
+      "unit": "C",
+      "address": 40106,
+      "type": "s16",
+      "scale": 0.1,
+      "access": "readOnly",
+      "value": -3276.8
+    },
+    {
+      "name": "M103.Tmp_SF",
+      "description": "Tmp_SF",
+      "address": 40107,
+      "type": "s16",
+      "access": "readOnly",
+      "value": -1,
+      "nonVolatile": true
+    },
+    {
+      "name": "M103.St",
+      "description": "Operating State",
+      "address": 40108,
+      "access": "readOnly",
+      "value": 4,
+      "enum": {
+        "1": "OFF",
+        "2": "SLEEPING",
+        "3": "STARTING",
+        "4": "MPPT",
+        "5": "THROTTLED",
+        "6": "SHUTTING_DOWN",
+        "7": "FAULT",
+        "8": "STANDBY"
+      }
+    },
+    {
+      "name": "M103.StVnd",
+      "description": "Vendor Operating State",
+      "address": 40109,
+      "access": "readOnly",
+      "value": 0
+    },
+    {
+      "name": "M103.Evt1",
+      "description": "Event1",
+      "address": 40110,
+      "type": "u32",
+      "access": "readOnly",
+      "value": 0,
+      "bits": {
+        "GROUND_FAULT": 0,
+        "DC_OVER_VOLT": 1,
+        "AC_DISCONNECT": 2,
+        "DC_DISCONNECT": 3,
+        "GRID_DISCONNECT": 4,
+        "CABINET_OPEN": 5,
+        "MANUAL_SHUTDOWN": 6,
+        "OVER_TEMP": 7,
+        "OVER_FREQUENCY": 8,
+        "UNDER_FREQUENCY": 9,
+        "AC_OVER_VOLT": 10,
+        "AC_UNDER_VOLT": 11,
+        "BLOWN_STRING_FUSE": 12,
+        "UNDER_TEMP": 13,
+        "MEMORY_LOSS": 14,
+        "HW_TEST_FAILURE": 15
+      }
+    },
+    {
+      "name": "M103.Evt2",
+      "description": "Event Bitfield 2",
+      "address": 40112,
+      "type": "u32",
+      "access": "readOnly",
+      "value": 0
+    },
+    {
+      "name": "M103.EvtVnd1",
+      "description": "Vendor Event Bitfield 1",
+      "address": 40114,
+      "type": "u32",
+      "access": "readOnly",
+      "value": 0
+    },
+    {
+      "name": "M103.EvtVnd2",
+      "description": "Vendor Event Bitfield 2",
+      "address": 40116,
+      "type": "u32",
+      "access": "readOnly",
+      "value": 0
+    },
+    {
+      "name": "M103.EvtVnd3",
+      "description": "Vendor Event Bitfield 3",
+      "address": 40118,
+      "type": "u32",
+      "access": "readOnly",
+      "value": 0
+    },
+    {
+      "name": "M103.EvtVnd4",
+      "description": "Vendor Event Bitfield 4",
+      "address": 40120,
+      "type": "u32",
+      "access": "readOnly",
+      "value": 0
+    },
+    {
+      "name": "End.ID",
+      "description": "End model [SUNSPEC].",
+      "address": 40122,
+      "access": "readOnly",
+      "value": 65535,
+      "nonVolatile": true
+    },
+    {
+      "name": "End.L",
+      "address": 40123,
+      "access": "readOnly",
+      "value": 0,
+      "nonVolatile": true
+    }
+  ]
+}

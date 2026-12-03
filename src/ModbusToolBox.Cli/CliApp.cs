@@ -32,7 +32,10 @@ public static class CliApp
         root.Add(BuildWrite(output));
         root.Add(BuildPorts(output));
         root.Add(SimulateCommand.Build(output));
-        root.Add(SimulateCommand.BuildProfile(output));
+        root.Add(EmulateCommand.BuildEmulate(output));
+        root.Add(EmulateCommand.BuildProfile(output));
+        root.Add(EmulateCommand.BuildLearn(output));
+        root.Add(EmulateCommand.BuildSunSpec(output));
         root.Add(MonitorCommand.BuildMonitor(output));
         root.Add(MonitorCommand.BuildProxy(output));
         root.Add(MonitorCommand.BuildGateway(output));

@@ -1,0 +1,43 @@
+{
+  "$schema": "../schemas/device-profile.schema.json",
+  "schemaVersion": 2,
+  "name": "Generic temperature controller",
+  "description": "Single-loop PID controller on RS-485: setpoint (clamped to −50…400 °C), mode and manual output; process value settling towards the setpoint, output and alarm bits. Slow: 25–40 ms replies, needs 20 ms between requests, reads up to 10 registers, and (an old firmware bug) answers broadcasts.",
+  "source": "Hand-made, modelled on panel-mount PID controllers with a small Modbus map; not a specific product.",
+  "checked": "Loads, validates, clamps the setpoint and answers broadcasts (Emulation tests).",
+  "identity": {
+    "vendorName": "Generic",
+    "productCode": "TC-48",
+    "majorMinorRevision": "1.07",
+    "productName": "Temperature controller",
+    "modelName": "TC-48",
+    "serverIdHex": "54",
+    "additionalData": "TC-48"
+  },
+  "link": {
+    "supportedFunctions": [3, 4, 6, 16],
+    "maxQuantity": { "3": 10, "4": 10, "16": 4 },
+    "replyDelayMs": 25,
+    "replyDelayJitterMs": 15,
+    "minRequestGapMs": 20,
+    "readOnlyWriteException": "illegalDataValue",
+    "defaultUnitId": 1,
+    "transports": ["rtu"],
+    "serial": { "baudRate": 9600, "parity": "none", "dataBits": 8, "stopBits": 2 }
+  },
+  "points": [
+    { "name": "Setpoint", "address": 0, "type": "s16", "scale": 0.1, "unit": "°C", "min": -50, "max": 400, "outOfRange": "clamp", "value": 60, "nonVolatile": true },
+    { "name": "Mode", "address": 1, "min": 0, "max": 2, "value": 1, "nonVolatile": true, "enum": { "0": "Off", "1": "Auto", "2": "Manual" } },
+    { "name": "ManualOutput", "address": 2, "scale": 0.1, "unit": "%", "min": 0, "max": 100 },
+
+    { "name": "ProcessValue", "table": "inputRegisters", "address": 0, "type": "s16", "scale": 0.1, "unit": "°C", "access": "readOnly",
+      "source": { "kind": "formula", "formula": "Mode == 0 ? 20 + (rand() - 0.5) * 0.2 : Setpoint - (Setpoint - 20) * pow(2.71828, -t / 60) + (rand() - 0.5) * 0.3" } },
+    { "name": "Output", "table": "inputRegisters", "address": 1, "scale": 0.1, "unit": "%", "access": "readOnly",
+      "source": { "kind": "formula", "formula": "Mode == 2 ? ManualOutput : Mode == 0 ? 0 : clamp((Setpoint - ProcessValue) * 10, 0, 100)" } },
+    { "name": "Alarms", "table": "inputRegisters", "address": 2, "access": "readOnly", "bits": { "HighAlarm": 0, "LowAlarm": 1, "SensorBreak": 2 },
+      "source": { "kind": "formula", "formula": "(ProcessValue > Setpoint + 10 ? 1 : 0) + (ProcessValue < Setpoint - 10 && t > 300 ? 2 : 0)" } }
+  ],
+  "quirks": [
+    { "kind": "answersBroadcast", "note": "Firmware 1.07 replies to address 0 as if it were addressed." }
+  ]
+}
