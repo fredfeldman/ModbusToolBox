@@ -46,6 +46,7 @@ public static class CliApp
         root.Add(DiscoveryCommand.BuildSweep(output));
         root.Add(DiscoveryCommand.BuildProbe(output));
         root.Add(TestCommand.Build(output));
+        root.Add(CertCommand.Build(output));
         return root;
     }
 
@@ -100,7 +101,7 @@ public static class CliApp
             for (var i = 1; ; i++)
             {
                 var t = await master.ExecuteAsync(unit, request, ct);
-                exit = Report(output, t);
+                exit = Report(output, t, master);
                 if (t.Response is ReadBitsResponse b) PrintBits(output, start, b.Values);
                 else if (t.Response is ReadRegistersResponse rr) PrintRegisters(output, start, rr.Values, fmt, wordOrder);
 
@@ -161,7 +162,7 @@ public static class CliApp
             await using var master = conn.CreateMaster(r, output);
             output.WriteLine($"{master.Transport.Description}, {master.Framing} framing, unit {unit}: {FunctionCodeInfo.Describe((byte)request.Function)} at {start}");
             var t = await master.ExecuteAsync(unit, request, ct);
-            var exit = Report(output, t);
+            var exit = Report(output, t, master);
             if (t.IsSuccess) output.WriteLine("Write confirmed.");
             return exit;
         }));
@@ -196,7 +197,8 @@ public static class CliApp
             output.WriteLine($"error: {ex.Message}");
             return ExitCodes.Usage;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException or System.Net.Sockets.SocketException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException or System.Net.Sockets.SocketException or ArgumentException
+            or System.Security.Authentication.AuthenticationException or System.Security.Cryptography.CryptographicException)
         {
             output.WriteLine($"error: {ex.Message}");
             return ExitCodes.NoValidReply;
@@ -210,7 +212,7 @@ public static class CliApp
     }
 
     /// <summary>Prints the outcome line plus any stray frames or framing errors; returns the exit code.</summary>
-    private static int Report(TextWriter output, ModbusTransaction t)
+    private static int Report(TextWriter output, ModbusTransaction t, ModbusMaster master)
     {
         foreach (var e in t.OtherEvents)
         {
@@ -232,7 +234,9 @@ public static class CliApp
                 output.WriteLine($"OK{rtt}{attempts}");
                 return ExitCodes.Ok;
             case TransactionOutcome.ExceptionResponse when t.Response is ExceptionResponse ex:
-                output.WriteLine($"Exception 0x{(byte)ex.Code:X2} {ex.Code}{rtt}{attempts}: {ExplainException(ex.Code)}");
+                var secure = master.Transport is TcpTransport { Tls: not null } && ex.Code == ExceptionCode.IllegalFunction
+                    ? " On a [MB-SEC] link it can also mean our certificate's role isn't allowed this function." : "";
+                output.WriteLine($"Exception 0x{(byte)ex.Code:X2} {ex.Code}{rtt}{attempts}: {ExplainException(ex.Code)}{secure}");
                 return ExitCodes.ExceptionResponse;
             case TransactionOutcome.NoResponseExpected:
                 output.WriteLine("Sent; no reply is expected (broadcast or listen-only).");

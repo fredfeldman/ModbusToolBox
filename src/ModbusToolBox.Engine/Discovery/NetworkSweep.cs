@@ -14,7 +14,7 @@ public sealed record SweepOptions
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromMilliseconds(400);
     public int Parallelism { get; init; } = 64;
 
-    /// <summary>Send a read on open plain-TCP ports to confirm Modbus is there.</summary>
+    /// <summary>Send a read on open ports to confirm Modbus is there (on 802, after a TLS handshake).</summary>
     public bool Confirm { get; init; } = true;
     public byte Unit { get; init; } = 1;
     public TimeSpan ConfirmTimeout { get; init; } = TimeSpan.FromMilliseconds(800);
@@ -131,10 +131,13 @@ public static class NetworkSweep
         }
         var connect = TimeSpan.FromMicroseconds(MonotonicClock.NowUs - started);
 
-        if (port == SecurePort)
-            return new SweepResult(address, port, null, "Open: Modbus/TCP Security (TLS) port [MB-SEC]; not probed.", connect);
         if (!options.Confirm)
-            return new SweepResult(address, port, null, "Open.", connect);
+            return new SweepResult(address, port, null, port == SecurePort ? "Open: Modbus/TCP Security (TLS) port [MB-SEC]." : "Open.", connect);
+        if (port == SecurePort)
+        {
+            var tls = await TlsProbe.ProbeAsync(address.ToString(), port, null, tryRead: true, options.Unit, options.ConfirmTimeout + options.ConnectTimeout, ct).ConfigureAwait(false);
+            return new SweepResult(address, port, tls.ModbusReply == true ? true : null, tls.Detail, connect);
+        }
 
         await using var master = new ModbusMaster(new TcpTransport(address.ToString(), port), FramingMode.Tcp,
             new MasterOptions { ResponseTimeout = options.ConfirmTimeout });

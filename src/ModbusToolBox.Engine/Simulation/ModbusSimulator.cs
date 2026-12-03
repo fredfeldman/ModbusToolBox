@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using ModbusToolBox.Engine.Emulation;
 using ModbusToolBox.Framing;
 using ModbusToolBox.Protocol;
@@ -93,6 +94,12 @@ public sealed class ModbusSimulator
     /// <summary>MBAP only: what to do with a Unit ID no device has. Serial framings always ignore other addresses.</summary>
     public UnknownUnitPolicy UnknownUnit { get; set; } = UnknownUnitPolicy.Ignore;
 
+    /// <summary>
+    /// [MB-SEC] role rules for TLS sessions: which function codes each certificate role may use.
+    /// Null = every authenticated client may do everything. Read at each request, so it can change live.
+    /// </summary>
+    public RoleAuthorization? Roles { get; set; }
+
     public event Action<SimulatorActivity>? Activity;
 
     public SimulatedDevice AddDevice(byte unitId, DeviceProfile? profile = null)
@@ -115,7 +122,7 @@ public sealed class ModbusSimulator
     private static readonly ReplyPlan NoReply = new([], false);
 
     /// <summary>Handles one received frame: routes it to the device(s), applies faults, and returns what to send.</summary>
-    internal ReplyPlan Handle(ModbusFrame frame, FramingMode framing, string link, bool canClose)
+    internal ReplyPlan Handle(ModbusFrame frame, FramingMode framing, string link, bool canClose, TlsSessionInfo? session = null)
     {
         var pdu = frame.Pdu;
         ModbusRequest? request = null;
@@ -130,6 +137,15 @@ public sealed class ModbusSimulator
             RequestAdu = frame.Raw,
             Request = request,
         };
+
+        if (session is not null && Roles is { } roles && pdu.Length > 0 && !roles.IsAllowed(session.Role, pdu[0], out var denied))
+        {
+            // [MB-SEC]: an unauthorized request gets exception 01, before any device sees it.
+            byte[] refusal = [(byte)(pdu[0] | FunctionCodeInfo.ExceptionFlag), (byte)ExceptionCode.IllegalFunction];
+            var refusalPlan = BuildReply(refusal, frame.UnitId, frame.TransactionId, framing, [], TimeSpan.Zero, canClose, out _);
+            Raise(activity with { ResponsePdu = refusal, ResponseAdu = [.. refusalPlan.Steps.SelectMany(s => s.Data)], Note = denied });
+            return refusalPlan;
+        }
 
         if (framing != FramingMode.Tcp && frame.UnitId == ModbusLimits.BroadcastAddress)
         {
@@ -437,6 +453,7 @@ public sealed class ModbusSimulator
     {
         var parser = NewParser(framing, timing);
         var canClose = link is TcpServerConnection;
+        var session = (link as TcpServerConnection)?.Session;
         var name = link.Description;
         try
         {
@@ -505,7 +522,7 @@ public sealed class ModbusSimulator
                 }
                 if (ev is not FrameReceived { Frame: var frame }) continue;
 
-                var plan = Handle(frame, framing, name, canClose);
+                var plan = Handle(frame, framing, name, canClose, session);
                 foreach (var (delay, data) in plan.Steps)
                 {
                     if (delay > TimeSpan.Zero) await Task.Delay(delay, ct).ConfigureAwait(false);
@@ -540,14 +557,56 @@ public sealed class ModbusSimulator
     }
 
     /// <summary>Listens for TCP masters. Each connection is served independently; all share the same devices.</summary>
-    public SimulatorEndpoint StartTcp(IPEndPoint endPoint, FramingMode framing = FramingMode.Tcp)
+    public SimulatorEndpoint StartTcp(IPEndPoint endPoint, FramingMode framing = FramingMode.Tcp) => StartListener(endPoint, framing, null);
+
+    /// <summary>
+    /// Listens for Modbus/TCP Security masters [MB-SEC]: TLS (normally port 802) with a client certificate
+    /// required by default. <see cref="Roles"/> decides what each certificate role may do.
+    /// </summary>
+    public SimulatorEndpoint StartTls(IPEndPoint endPoint, TlsServerOptions tls, FramingMode framing = FramingMode.Tcp) =>
+        StartListener(endPoint, framing, tls ?? throw new ArgumentNullException(nameof(tls)));
+
+    private SimulatorEndpoint StartListener(IPEndPoint endPoint, FramingMode framing, TlsServerOptions? tls)
     {
         var listener = new TcpListener(endPoint);
         listener.Start();
         var local = (IPEndPoint)listener.LocalEndpoint;
         var cts = new CancellationTokenSource();
-        var connections = new ConcurrentDictionary<TcpServerConnection, Task>();
-        var name = $"TCP {local}";
+        var clients = new ConcurrentDictionary<TcpClient, Task>();
+        var kind = tls is null ? "TCP" : "TLS";
+        var name = $"{kind} {local}";
+
+        async Task ServeAsync(TcpClient client, Task go)
+        {
+            await go.ConfigureAwait(false);
+            var who = client.Client.RemoteEndPoint?.ToString() ?? "client";
+            try
+            {
+                TcpServerConnection conn;
+                if (tls is null) conn = new TcpServerConnection(client);
+                else
+                {
+                    try
+                    {
+                        conn = await TcpServerConnection.AcceptTlsAsync(client, tls, cts.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is AuthenticationException || cts.IsCancellationRequested)
+                    {
+                        if (!cts.IsCancellationRequested)
+                            Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, $"TLS client {who}") { Note = ex.Message });
+                        return;
+                    }
+                }
+                Raise(new SimulatorActivity(ActivityKind.Connected, MonotonicClock.NowUs, conn.Description) { Note = conn.Session?.ToString() });
+                await RunAsync(conn, framing, null, cts.Token).ConfigureAwait(false);
+                await conn.DisposeAsync().ConfigureAwait(false);
+                Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, conn.Description));
+            }
+            finally
+            {
+                clients.TryRemove(client, out _);
+            }
+        }
 
         async Task AcceptLoopAsync()
         {
@@ -556,25 +615,20 @@ public sealed class ModbusSimulator
                 while (true)
                 {
                     var client = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
-                    if (!connections.IsEmpty && _devices.Values.FirstOrDefault(d => d.Profile.HasQuirk(QuirkKind.SingleTcpClient)) is { } single)
+                    if (!clients.IsEmpty && _devices.Values.FirstOrDefault(d => d.Profile.HasQuirk(QuirkKind.SingleTcpClient)) is { } single)
                     {
                         var who = client.Client.RemoteEndPoint?.ToString() ?? "client";
                         client.Dispose();
-                        Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, $"TCP {who}")
+                        Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, $"{kind} {who}")
                         {
                             Note = $"Quirk: unit {single.UnitId} accepts only one TCP client; connection closed.",
                         });
                         continue;
                     }
-                    var conn = new TcpServerConnection(client);
-                    Raise(new SimulatorActivity(ActivityKind.Connected, MonotonicClock.NowUs, conn.Description));
-                    connections[conn] = Task.Run(async () =>
-                    {
-                        await RunAsync(conn, framing, null, cts.Token).ConfigureAwait(false);
-                        await conn.DisposeAsync().ConfigureAwait(false);
-                        connections.TryRemove(conn, out _);
-                        Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, conn.Description));
-                    });
+                    // Registered before it runs, so a quick disconnect can't remove it first.
+                    var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    clients[client] = Task.Run(() => ServeAsync(client, go.Task));
+                    go.SetResult();
                 }
             }
             catch (Exception) when (cts.IsCancellationRequested) { }
@@ -583,8 +637,12 @@ public sealed class ModbusSimulator
         async Task CleanupAsync()
         {
             listener.Stop();
-            foreach (var conn in connections.Keys) await conn.CloseAsync().ConfigureAwait(false);
-            await Task.WhenAll(connections.Values).ConfigureAwait(false);
+            // The cancelled token ends each connection's loop and handshake; closing them all is a backstop.
+            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var all = Task.WhenAll(clients.Values);
+            if (await Task.WhenAny(all, Task.Delay(Timeout.Infinite, grace.Token)).ConfigureAwait(false) != all)
+                foreach (var c in clients.Keys) c.Dispose();
+            try { await all.ConfigureAwait(false); } catch (Exception) { /* stopping */ }
         }
 
         return new SimulatorEndpoint($"{name} ({framing} framing)", local, AcceptLoopAsync(), cts, CleanupAsync);

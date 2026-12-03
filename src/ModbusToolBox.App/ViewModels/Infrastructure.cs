@@ -32,7 +32,7 @@ public sealed record Choice<T>(string Label, T Value)
 public static class Choices
 {
     public static IReadOnlyList<Choice<LinkKind>> LinkKinds { get; } =
-        [new("TCP", LinkKind.Tcp), new("UDP", LinkKind.Udp), new("Serial", LinkKind.Serial)];
+        [new("TCP", LinkKind.Tcp), new("TLS", LinkKind.Tls), new("UDP", LinkKind.Udp), new("Serial", LinkKind.Serial)];
 
     public static IReadOnlyList<Choice<FramingMode>> Framings { get; } =
         [new("MBAP (Modbus TCP)", FramingMode.Tcp), new("RTU", FramingMode.Rtu), new("ASCII", FramingMode.Ascii)];
@@ -93,13 +93,24 @@ public sealed class BoundedLog(int capacity = 1000) : ObservableCollection<strin
     }
 }
 
-public enum LinkKind { Tcp, Udp, Serial }
+public enum LinkKind { Tcp, Udp, Serial, Tls }
 
 /// <summary>Link settings shared by the master (where to connect) and the simulator (where to listen).</summary>
 public sealed partial class LinkSettingsViewModel : ObservableObject
 {
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsSerial), nameof(IsNetwork))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsSerial), nameof(IsNetwork), nameof(IsTls), nameof(IsTlsClient), nameof(IsTlsServer))]
     private LinkKind _kind = LinkKind.Tcp;
+
+    /// <summary>The settings say where to listen (simulator, emulator), not where to connect.</summary>
+    public bool IsServer { get; init; }
+
+    // [MB-SEC] TLS: our certificate, the CA we trust for the other side, and (server) role rules.
+    [ObservableProperty] private string _certificatePath = "";
+    [ObservableProperty] private string _certificatePassword = "";
+    [ObservableProperty] private string _caPath = "";
+    [ObservableProperty] private bool _allowUntrusted;
+    [ObservableProperty] private bool _requireClientCertificate = true;
+    [ObservableProperty] private string _roles = "";
 
     [ObservableProperty] private string _host = "127.0.0.1";
     [ObservableProperty] private int _port = TcpTransport.DefaultPort;
@@ -114,6 +125,17 @@ public sealed partial class LinkSettingsViewModel : ObservableObject
 
     public bool IsSerial => Kind == LinkKind.Serial;
     public bool IsNetwork => !IsSerial;
+    public bool IsTls => Kind == LinkKind.Tls;
+    public bool IsTlsClient => IsTls && !IsServer;
+    public bool IsTlsServer => IsTls && IsServer;
+
+    partial void OnKindChanged(LinkKind oldValue, LinkKind newValue)
+    {
+        // 802 is the [MB-SEC] port, 502 the plain one.
+        if (newValue == LinkKind.Tls && Port == TcpTransport.DefaultPort) Port = ModbusSecurity.DefaultPort;
+        else if (oldValue == LinkKind.Tls && Port == ModbusSecurity.DefaultPort) Port = TcpTransport.DefaultPort;
+        if (newValue == LinkKind.Tls) Framing = FramingMode.Tcp;
+    }
 
     partial void OnKindChanged(LinkKind value)
     {
@@ -145,6 +167,7 @@ public sealed partial class LinkSettingsViewModel : ObservableObject
     public IModbusTransport CreateTransport() => Kind switch
     {
         LinkKind.Tcp => new TcpTransport(Host, Port, TimeSpan.FromSeconds(3)),
+        LinkKind.Tls => new TcpTransport(Host, Port, TimeSpan.FromSeconds(3), CreateTlsClientOptions()),
         LinkKind.Udp => new UdpTransport(Host, Port),
         _ => new SerialTransport(ToSerialSettings()),
     };
@@ -152,6 +175,29 @@ public sealed partial class LinkSettingsViewModel : ObservableObject
     /// <summary>[MB-SL] character timing for the serial settings; null on network links.</summary>
     public SerialTiming? Timing => IsSerial ? SerialTiming.ForBaudRate(BaudRate, new SerialSettings(PortName ?? "", BaudRate, Parity, DataBits,
         StopBits == 2 ? System.IO.Ports.StopBits.Two : System.IO.Ports.StopBits.One).BitsPerCharacter) : null;
+
+    /// <summary>TLS client options from the certificate fields. Throws when a file can't be read.</summary>
+    public TlsClientOptions CreateTlsClientOptions() => new()
+    {
+        ClientCertificate = CertificatePath.Trim().Length > 0 ? ModbusSecurity.LoadCertificate(CertificatePath.Trim(), Password()) : null,
+        TrustedRoots = CaPath.Trim().Length > 0 ? ModbusSecurity.LoadAuthorities(CaPath.Trim()) : null,
+        AllowUntrusted = AllowUntrusted,
+    };
+
+    /// <summary>TLS server options from the certificate fields. Throws when a file can't be read.</summary>
+    public TlsServerOptions CreateTlsServerOptions() => new()
+    {
+        Certificate = CertificatePath.Trim().Length > 0
+            ? ModbusSecurity.LoadCertificate(CertificatePath.Trim(), Password())
+            : throw new FormatException("TLS needs a server certificate (.pfx or .pem). 'mbtb cert make' makes test ones."),
+        TrustedClientRoots = CaPath.Trim().Length > 0 ? ModbusSecurity.LoadAuthorities(CaPath.Trim()) : null,
+        RequireClientCertificate = RequireClientCertificate,
+    };
+
+    /// <summary>[MB-SEC] role rules from the Roles field ("viewer=read; engineer=*"), or null when empty.</summary>
+    public RoleAuthorization? CreateRoles() => Roles.Trim().Length > 0 ? RoleAuthorization.Parse(Roles) : null;
+
+    private string? Password() => CertificatePassword.Length > 0 ? CertificatePassword : null;
 
     public string Describe() => IsSerial ? $"{PortName} {BaudRate} {DataBits}{Parity.ToString()[0]}{StopBits}, {Framing}" : $"{Kind} {Host}:{Port}, {Framing}";
 }

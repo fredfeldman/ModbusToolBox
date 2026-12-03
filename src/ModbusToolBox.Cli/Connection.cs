@@ -1,6 +1,8 @@
 using System.CommandLine;
 using System.Globalization;
 using System.IO.Ports;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using ModbusToolBox.Engine;
 using ModbusToolBox.Framing;
 using ModbusToolBox.Transport;
@@ -15,6 +17,8 @@ internal sealed class ConnectionOptions
 {
     public readonly Option<string?> Tcp = new("--tcp") { Description = "Connect over TCP: host[:port] (port 502 if omitted)." };
     public readonly Option<string?> Udp = new("--udp") { Description = "Connect over UDP: host[:port] (port 502 if omitted)." };
+    public readonly Option<string?> Tls = new("--tls") { Description = "Connect with Modbus/TCP Security [MB-SEC]: host[:port] (port 802 if omitted). Needs --cert, and --ca unless the server's CA is trusted by Windows." };
+    public readonly TlsOptions TlsOpts = new();
     public readonly Option<string?> Serial = new("--serial", "-s") { Description = "Serial port, e.g. COM3." };
     public readonly Option<string?> FramingOpt = new("--framing") { Description = "rtu, ascii or tcp (MBAP). Default: rtu on serial, tcp on TCP/UDP. Use rtu on TCP for RTU-over-TCP converters." };
     public readonly Option<int> Baud = new("--baud", "-b") { Description = "Serial baud rate.", DefaultValueFactory = _ => 19200 };
@@ -34,8 +38,9 @@ internal sealed class ConnectionOptions
 
     public void AddTo(Command command)
     {
-        foreach (var o in new Option[] { Tcp, Udp, Serial, FramingOpt, Baud, ParityOpt, DataBits, StopBits, Unit, Timeout, Retries, Trace })
+        foreach (var o in new Option[] { Tcp, Udp, Tls, Serial, FramingOpt, Baud, ParityOpt, DataBits, StopBits, Unit, Timeout, Retries, Trace })
             command.Add(o);
+        TlsOpts.AddClientOptions(command);
     }
 
     public byte GetUnit(ParseResult r)
@@ -46,9 +51,11 @@ internal sealed class ConnectionOptions
 
     public ModbusMaster CreateMaster(ParseResult r, TextWriter output, TimeSpan? timeoutOverride = null)
     {
-        var targets = new[] { r.GetValue(Tcp), r.GetValue(Udp), r.GetValue(Serial) }.Count(t => t is not null);
+        var targets = new[] { r.GetValue(Tcp), r.GetValue(Udp), r.GetValue(Tls), r.GetValue(Serial) }.Count(t => t is not null);
         if (targets != 1)
-            throw new UsageException("Give exactly one of --tcp, --udp or --serial.");
+            throw new UsageException("Give exactly one of --tcp, --udp, --tls or --serial.");
+        if (r.GetValue(Tls) is null && TlsOpts.AnyGiven(r))
+            throw new UsageException("--cert, --ca and --insecure are for --tls connections.");
 
         var framingText = r.GetValue(FramingOpt);
         IModbusTransport transport;
@@ -68,6 +75,11 @@ internal sealed class ConnectionOptions
             {
                 var (host, port) = ParseHostPort(tcp);
                 transport = new TcpTransport(host, port);
+            }
+            else if (r.GetValue(Tls) is { } tls)
+            {
+                var (host, port) = ParseHostPort(tls, ModbusSecurity.DefaultPort);
+                transport = new TcpTransport(host, port, tls: TlsOpts.GetClientOptions(r));
             }
             else
             {
@@ -129,9 +141,9 @@ internal sealed class ConnectionOptions
         _ => FramingMode.Ascii,
     };
 
-    internal static (string Host, int Port) ParseHostPort(string text)
+    internal static (string Host, int Port) ParseHostPort(string text, int defaultPort = TcpTransport.DefaultPort)
     {
-        var port = TcpTransport.DefaultPort;
+        var port = defaultPort;
         var host = text;
         if (text.StartsWith('['))
         {
@@ -158,6 +170,81 @@ internal sealed class ConnectionOptions
         int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var p) && p is > 0 and <= 65535
             ? p
             : throw new UsageException($"Bad port '{s}'.");
+}
+
+/// <summary>Certificate options for [MB-SEC] TLS, as a client (--tls) or a server (--tls-listen).</summary>
+internal sealed class TlsOptions
+{
+    public readonly Option<string?> Cert = new("--cert") { Description = "Our certificate with its private key: .pfx/.p12, or PEM (key in the same file or --key)." };
+    public readonly Option<string?> Key = new("--key") { Description = "PEM private key for a PEM --cert." };
+    public readonly Option<string?> Password = new("--cert-password") { Description = "Password of the .pfx or encrypted PEM key." };
+    public readonly Option<string?> Ca = new("--ca") { Description = "CA certificate(s) to trust for the other side (PEM, DER or PFX). Default: Windows trusted roots." };
+    public readonly Option<bool> Insecure = new("--insecure") { Description = "Accept any server certificate (testing only; still encrypted)." };
+    public readonly Option<string?> ServerName = new("--server-name") { Description = "Name to check the server certificate against. Default: the host given." };
+    public readonly Option<bool> NoClientCert = new("--no-client-cert") { Description = "Let clients connect without a certificate (breaks [MB-SEC] mutual authentication; for testing clients)." };
+    public readonly Option<string[]> Roles = new("--role") { Description = "[MB-SEC] role rule role=codes, e.g. operator=read,6 or engineer=* (repeat for each role). Codes: numbers, read, write, diag, *. Without rules any trusted client may do anything.", AllowMultipleArgumentsPerToken = false };
+
+    public void AddClientOptions(Command c)
+    {
+        foreach (var o in new Option[] { Cert, Key, Password, Ca, Insecure, ServerName }) c.Add(o);
+    }
+
+    public void AddServerOptions(Command c)
+    {
+        foreach (var o in new Option[] { Cert, Key, Password, Ca, NoClientCert, Roles }) c.Add(o);
+    }
+
+    public bool AnyGiven(ParseResult r) => r.GetValue(Cert) is not null || r.GetValue(Ca) is not null || r.GetValue(Insecure);
+
+    public TlsClientOptions GetClientOptions(ParseResult r)
+    {
+        var cert = LoadOwn(r, required: false);
+        if (cert is null && !r.GetValue(Insecure))
+            Console.Error.WriteLine("Note: no --cert given; [MB-SEC] servers require a client certificate and will refuse the session.");
+        return new TlsClientOptions
+        {
+            ClientCertificate = cert,
+            TrustedRoots = LoadCa(r),
+            AllowUntrusted = r.GetValue(Insecure),
+            ServerName = r.GetValue(ServerName),
+        };
+    }
+
+    public TlsServerOptions GetServerOptions(ParseResult r) => new()
+    {
+        Certificate = LoadOwn(r, required: true)!,
+        TrustedClientRoots = LoadCa(r),
+        RequireClientCertificate = !r.GetValue(NoClientCert),
+    };
+
+    public Engine.Simulation.RoleAuthorization? GetRoles(ParseResult r)
+    {
+        var rules = r.GetValue(Roles) ?? [];
+        if (rules.Length == 0) return null;
+        try { return Engine.Simulation.RoleAuthorization.Parse(rules); }
+        catch (FormatException ex) { throw new UsageException(ex.Message); }
+    }
+
+    private X509Certificate2? LoadOwn(ParseResult r, bool required)
+    {
+        if (r.GetValue(Cert) is not { } path)
+            return required ? throw new UsageException("A TLS server needs --cert (make test certificates with 'mbtb cert').") : null;
+        try { return ModbusSecurity.LoadCertificate(path, r.GetValue(Password), r.GetValue(Key)); }
+        catch (Exception ex) when (ex is CryptographicException or IOException or ArgumentException)
+        {
+            throw new UsageException($"--cert {path}: {ex.Message}");
+        }
+    }
+
+    private X509Certificate2Collection? LoadCa(ParseResult r)
+    {
+        if (r.GetValue(Ca) is not { } path) return null;
+        try { return ModbusSecurity.LoadAuthorities(path); }
+        catch (Exception ex) when (ex is CryptographicException or IOException or ArgumentException)
+        {
+            throw new UsageException($"--ca {path}: {ex.Message}");
+        }
+    }
 }
 
 internal static class Numbers

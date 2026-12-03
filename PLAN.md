@@ -19,7 +19,11 @@ learn-from-device and from captures; record/replay of proxy captures; SunSpec pr
 with a live panel per device and a profile editor in the app) and M8 (test sequences with profile point names,
 variables, loops and waits; built-in compliance check; soak test; link statistics with plain-language hints;
 JUnit XML and HTML reports; `mbtb test run|compliance|soak|schema`; Tests and Dashboard tabs in the app)
-implemented, 515 tests passing. The compliance check passes our simulator with 0 failures on TCP,
+and M9 (Modbus/TCP Security: TLS 1.2/1.3 client and server with mutual certificates and [MB-SEC] roles,
+`mbtb cert make|show|check`, `--tls` on every master command and on `simulate`/`emulate`, TLS plant endpoints,
+a TLS link in the app; TLS probing of port 802 in discovery; version 1.0.0, app icon; portable zip and signed
+MSIX from `build/package.ps1`) implemented, 545 tests passing. The [MB-SEC] code has only been run against
+our own TLS server, not a third-party device. The compliance check passes our simulator with 0 failures on TCP,
 RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
 third-party devices. Serial auto-detect is tested against a simulated mismatched line
 only, not yet on real RS-485 hardware. The app's view
@@ -121,6 +125,15 @@ Recommendation: **write a new protocol core** (that code has no ASCII support, n
 - Timeouts, retries, inter-poll delay, and per-device timing overrides.
 - Data views: hex, unsigned/signed 16, 32/64-bit int, float/double [IEEE-754] in all four word orders, BCD, ASCII string, bit fields; user-defined tag names and scaling.
 
+Done in M9 (Modbus/TCP Security [MB-SEC]):
+- TLS over the TCP transport (`--tls host[:802]`): TLS 1.2 or 1.3, our certificate from `--cert` (.pfx, or PEM with `--key`), the server checked against `--ca` (default: Windows trusted roots), including IP-address SANs, which SslStream doesn't check itself. `--insecure` accepts any server certificate. No revocation check (test CAs have no CRL).
+- Server side in the simulator, emulator and plant files (`"tls"` + `"security"`): client certificate required by default; the role comes from extension 1.3.6.1.4.1.50316.802.1 (DER UTF8String). Role rules (`--role viewer=read`, `engineer=*`, codes or `read`/`write`/`diag`) are checked before any device sees the request; a refused request gets exception 01, as [MB-SEC] says. Without rules any trusted client may do anything. A client certificate with no role, or a role not listed, is refused everything.
+- Cipher suites aren't restricted: .NET can't set them on Windows (CipherSuitesPolicy isn't supported there), so Schannel's defaults apply. TLS 1.0/1.1 are never offered.
+- In TLS 1.3 the server checks the client certificate after the client thinks the handshake is done, so a refused client only notices when the session ends before the first reply; the transport says so in its error.
+- `mbtb cert make` writes a test CA, server and client certificates (ECDSA P-256) as .pfx and .pem/.key; nothing goes into a certificate store. `mbtb cert check host` handshakes without trusting anything and reports the TLS version, the server certificate, whether a client certificate is requested and whether a read is answered; `mbtb sweep` does the same on port 802.
+- UDP needed nothing new in M9: the UDP transport, simulator endpoint, plant endpoints and compliance check over UDP were done in M2–M8.
+- Seen on the development PC: some full test runs failed several TLS tests because the client got a server certificate that didn't chain to the test CA; other runs passed them all. `mbtb cert check` once showed the same loopback certificate re-signed by "Norton Web/Mail Shield Untrusted Root", so an antivirus TLS scanner is the likely cause, but that isn't proven. Trust errors now name the certificate's issuer, which shows such interception.
+
 ### 3.2 Slave (server) simulator
 - Simulate any number of slave IDs on serial, or Unit IDs behind one TCP server (multiple simultaneous TCP clients).
 - Four data tables per slave, editable live; values can follow functions (ramp, sine, random, counter) or a script.
@@ -189,7 +202,7 @@ Done in M7:
 - **Serial settings auto-detect:** cycle baud rates (1200–115200 and custom), parity (even/odd/none, with 2 stop bits for none per [MB-SL]) and RTU vs. ASCII (7E1 is the common ASCII setting) until a valid reply arrives.
 - TCP subnet sweep for port 502 / 802.
 - Per device: which FCs are supported (exception 01 vs. a real reply), readable address ranges (binary search on exception 02), FC43/14 device identity, FC17 server ID.
-- Done in M6: the probe never writes. Write codes are tested with requests a device must reject with exception 03 (FC05 value 0x1234, FC0F/10/15/17 with a zero count); FC06 and FC16 can't be tested that way and are reported as "not tried". Range search reads a grid (default stride 100), confirms runs with block reads, binary-searches the edges and the largest accepted quantity, within a request budget per table. Port 802 is reported as TLS and not probed until M9.
+- Done in M6: the probe never writes. Write codes are tested with requests a device must reject with exception 03 (FC05 value 0x1234, FC0F/10/15/17 with a zero count); FC06 and FC16 can't be tested that way and are reported as "not tried". Range search reads a grid (default stride 100), confirms runs with block reads, binary-searches the edges and the largest accepted quantity, within a request budget per table. Port 802 was reported as TLS and not probed until M9; now it gets a TLS handshake and one read (see §3.1).
 
 ### 3.7 Frame & data tools
 - Frame builder: build a PDU, get the RTU/ASCII/TCP ADU with CRC/LRC/MBAP filled in; send it raw.
@@ -282,6 +295,13 @@ Rules:
 | M8 | Test sequences, compliance check, soak, dashboard | JUnit report from CLI; compliance report on the simulator lists 0 failures, and injected faults are caught |
 | M9 | TLS ([MB-SEC]), UDP, polish, installer | Mutual-TLS session against a test server; signed installer/portable exe |
 
+Done in M9 (release build): `powershell -File build/package.ps1 [-CertificatePath x.pfx | -DevCertificate]` publishes the app
+and `mbtb` as self-contained single-file x64 executables (no .NET install needed; about 88 MB together), signs them, zips them
+with the schemas, the sample sequence and a readme (`artifacts/ModbusToolBox-1.0.0-win-x64-portable.zip`), and packs a signed
+MSIX (`…-win-x64.msix`) whose `mbtb` alias works in any terminal. Version 1.0.0 comes from `Directory.Build.props` and shows
+in the window title and `mbtb --version`; `build/make-icons.ps1` draws the icon and MSIX logos. The MSIX was built and signed
+with a development certificate but not installed, since that needs the certificate trusted on the PC first.
+
 The profile **schema and runtime core** of M7 should be designed during M3, so the
 simulator's data tables are just a "generic device" profile rather than a separate system.
 
@@ -295,7 +315,8 @@ simulator's data tables are just a "generic device" profile rather than a separa
 - **Emulation fidelity:** a profile is only as accurate as its source (vendor manual or a learned capture). Mark each profile with its source and how it was checked, and flag learned profiles as drafts until verified against the real device.
 - **Vendor names in profiles:** shipped profiles stay generic ("Generic 3-phase meter"); profiles of named vendor products are user-created and kept in the user's project, not the shipped library.
 - **Script hooks** run user C# code in-process; load only scripts from the user's own project and never from received files without asking.
-- **[MB-SEC] test partners** are rare; build our own TLS server in the simulator for loopback tests.
+- **[MB-SEC] test partners** are rare; build our own TLS server in the simulator for loopback tests. Done in M9; no third-party [MB-SEC] device or client has been tried yet.
+- **Code signing:** `build/package.ps1` signs the executables and the MSIX with signtool. A release needs a real code-signing certificate (`-CertificatePath`, plus `-TimestampUrl`); `-DevCertificate` makes a self-signed one for testing, and that MSIX only installs where the person has trusted its certificate themselves.
 
 ---
 

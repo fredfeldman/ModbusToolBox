@@ -177,7 +177,7 @@ public sealed partial class TestsViewModel : ObservableObject, IAsyncDisposable
                 Status = report.Success ? "Passed." : report.Cancelled ? "Stopped." : "Failed — see the results.";
             });
         }
-        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or TimeoutException
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or System.Security.Authentication.AuthenticationException or FormatException or IOException or UnauthorizedAccessException or TimeoutException
                                        or System.Net.Sockets.SocketException or InvalidOperationException or ArgumentException or JsonException)
         {
             _ui.Post(() => Status = $"Couldn't run: {ex.Message}");

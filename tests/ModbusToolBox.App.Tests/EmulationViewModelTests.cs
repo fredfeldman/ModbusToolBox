@@ -52,6 +52,8 @@ public sealed class EmulationViewModelTests
                 var t = await m.ExecuteAsync(2, new ReadRegistersRequest(FunctionCode.ReadHoldingRegisters, 10, 1));
                 Assert.Equal(ExceptionCode.ServerDeviceBusy, Assert.IsType<ExceptionResponse>(t.Response).Code); // unit 2 still initialising
             }
+            // The master's disconnect is logged from the simulator's thread; let it land before reading the log.
+            for (var i = 0; i < 100 && !panel.Recent.ToArray().Any(l => l.Contains("disconnected")); i++) await Task.Delay(20);
             Assert.Contains(panel.Recent, l => l.Contains("unit 1"));
             Assert.DoesNotContain(panel.Recent, l => l.Contains("unit 2"));
             Assert.Contains(vm.Activity, l => l.Contains("exception 06"));

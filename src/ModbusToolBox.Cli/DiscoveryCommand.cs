@@ -21,7 +21,8 @@ internal static class DiscoveryCommand
         var all = new Option<bool>("--all") { Description = "Print every address, not only those that answered." };
 
         var cmd = new Command("scan", "Find which slave addresses or Unit IDs answer on a link. Reads only.");
-        foreach (var o in new Option[] { conn.Tcp, conn.Udp, conn.Serial, conn.FramingOpt, conn.Baud, conn.ParityOpt, conn.DataBits, conn.StopBits, conn.Timeout, conn.Retries, conn.Trace, units, thorough, all })
+        conn.TlsOpts.AddClientOptions(cmd);
+        foreach (var o in new Option[] { conn.Tcp, conn.Udp, conn.Tls, conn.Serial, conn.FramingOpt, conn.Baud, conn.ParityOpt, conn.DataBits, conn.StopBits, conn.Timeout, conn.Retries, conn.Trace, units, thorough, all })
             cmd.Add(o);
         conn.Timeout.DefaultValueFactory = _ => 300;
 

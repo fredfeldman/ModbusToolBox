@@ -117,7 +117,7 @@ public sealed partial class DiscoveryViewModel : ObservableObject, IAsyncDisposa
         {
             Status = "Stopped.";
         }
-        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or InvalidOperationException
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or System.Security.Authentication.AuthenticationException or FormatException or IOException or UnauthorizedAccessException or InvalidOperationException
                                        or ArgumentException or System.Net.Sockets.SocketException)
         {
             Status = $"Failed: {ex.Message}";
@@ -132,12 +132,7 @@ public sealed partial class DiscoveryViewModel : ObservableObject, IAsyncDisposa
 
     private ModbusMaster CreateMaster()
     {
-        IModbusTransport transport = Link.Kind switch
-        {
-            LinkKind.Tcp => new TcpTransport(Link.Host, Link.Port),
-            LinkKind.Udp => new UdpTransport(Link.Host, Link.Port),
-            _ => new SerialTransport(Link.ToSerialSettings()),
-        };
+        var transport = Link.CreateTransport();
         var settings = Link.IsSerial ? Link.ToSerialSettings() : null;
         return new ModbusMaster(transport, Link.Framing, new MasterOptions
         {

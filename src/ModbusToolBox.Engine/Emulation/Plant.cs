@@ -45,8 +45,15 @@ public sealed record PlantFile
         foreach (var (e, i) in Endpoints.Select((e, i) => (e, i + 1)))
         {
             var where = $"Endpoint {i}{(e.Name is null ? "" : $" ({e.Name})")}";
-            var links = new[] { e.Tcp, e.Udp, e.Serial }.Count(x => x is not null);
-            if (links != 1) errors.Add($"{where}: give exactly one of tcp, udp or serial.");
+            var links = new[] { e.Tcp, e.Udp, e.Tls, e.Serial }.Count(x => x is not null);
+            if (links != 1) errors.Add($"{where}: give exactly one of tcp, udp, tls or serial.");
+            if (e.Tls is not null && e.Security?.Certificate is null) errors.Add($"{where}: a tls endpoint needs security.certificate.");
+            if (e.Tls is null && e.Security is not null) errors.Add($"{where}: security is only used with tls.");
+            if (e.Security?.Roles is { Count: > 0 } roles)
+            {
+                try { RoleAuthorization.Parse(roles); }
+                catch (FormatException ex) { errors.Add($"{where}: {ex.Message}"); }
+            }
             if (e.Framing is not null and not ("rtu" or "ascii" or "tcp")) errors.Add($"{where}: framing must be rtu, ascii or tcp.");
             if (e.Serial is not null && e.Framing == "tcp") errors.Add($"{where}: MBAP (tcp) framing isn't used on serial lines.");
             if (e.UnknownUnit is not ("ignore" or "0a" or "0b")) errors.Add($"{where}: unknownUnit must be ignore, 0a or 0b.");
@@ -73,6 +80,12 @@ public sealed record PlantEndpoint
     /// <summary>"[address:]port" to listen for Modbus/TCP masters, e.g. "1502" or "127.0.0.1:1502".</summary>
     public string? Tcp { get; init; }
     public string? Udp { get; init; }
+
+    /// <summary>"[address:]port" to listen for Modbus/TCP Security [MB-SEC] masters (TLS), normally 802. Needs <see cref="Security"/>.</summary>
+    public string? Tls { get; init; }
+
+    /// <summary>Certificates and roles for a <see cref="Tls"/> endpoint.</summary>
+    public PlantSecurity? Security { get; init; }
 
     /// <summary>Serial port name, e.g. "COM3".</summary>
     public string? Serial { get; init; }
@@ -108,7 +121,36 @@ public sealed record PlantEndpoint
             stop == 2 ? System.IO.Ports.StopBits.Two : System.IO.Ports.StopBits.One);
     }
 
-    public string Describe() => Name ?? (Tcp is not null ? $"TCP {Tcp}" : Udp is not null ? $"UDP {Udp}" : $"{Serial} {BaudRate}");
+    public string Describe() => Name ?? (Tcp is not null ? $"TCP {Tcp}" : Udp is not null ? $"UDP {Udp}" : Tls is not null ? $"TLS {Tls}" : $"{Serial} {BaudRate}");
+}
+
+/// <summary>[MB-SEC] settings of a TLS endpoint. File paths are relative to the plant file.</summary>
+public sealed record PlantSecurity
+{
+    /// <summary>Server certificate with its key: .pfx/.p12, or PEM (key in the same file or <see cref="Key"/>).</summary>
+    public string? Certificate { get; init; }
+    public string? Key { get; init; }
+    public string? Password { get; init; }
+
+    /// <summary>CA certificate(s) client certificates must chain to (PEM, DER or PFX). Default: Windows trusted roots.</summary>
+    public string? ClientCa { get; init; }
+
+    /// <summary>[MB-SEC] mutual authentication; false lets clients without a certificate in (testing only).</summary>
+    public bool RequireClientCertificate { get; init; } = true;
+
+    /// <summary>Role rules, e.g. "operator=read,6", "engineer=*". None = any trusted client may do anything.</summary>
+    public List<string>? Roles { get; init; }
+
+    public TlsServerOptions ToServerOptions(string? baseDirectory)
+    {
+        string Full(string p) => Path.IsPathRooted(p) || baseDirectory is null ? p : Path.Combine(baseDirectory, p);
+        return new TlsServerOptions
+        {
+            Certificate = ModbusSecurity.LoadCertificate(Full(Certificate!), Password, Key is null ? null : Full(Key)),
+            TrustedClientRoots = ClientCa is null ? null : ModbusSecurity.LoadAuthorities(Full(ClientCa)),
+            RequireClientCertificate = RequireClientCertificate,
+        };
+    }
 }
 
 public sealed record PlantDevice
@@ -244,6 +286,17 @@ public sealed class PlantRunner : IAsyncDisposable
         SimulatorEndpoint endpoint;
         if (e.Tcp is { } tcp) endpoint = sim.StartTcp(ParseListen(tcp), e.FramingMode);
         else if (e.Udp is { } udp) endpoint = sim.StartUdp(ParseListen(udp), e.FramingMode);
+        else if (e.Tls is { } tls)
+        {
+            TlsServerOptions options;
+            try { options = e.Security!.ToServerOptions(Plant.BaseDirectory); }
+            catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or IOException)
+            {
+                throw new FormatException($"{e.Describe()}: {ex.Message}", ex);
+            }
+            sim.Roles = e.Security.Roles is { Count: > 0 } roles ? RoleAuthorization.Parse(roles) : null;
+            endpoint = sim.StartTls(ParseListen(tls), options, e.FramingMode);
+        }
         else
         {
             var settings = e.ToSerialSettings();

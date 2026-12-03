@@ -36,6 +36,56 @@
               "null"
             ]
           },
+          "tls": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "security": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "certificate": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "password": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "clientCa": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "requireClientCertificate": {
+                "type": "boolean"
+              },
+              "roles": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "serial": {
             "type": [
               "string",

@@ -21,6 +21,8 @@ internal static class EmulateCommand
         var serial = new ConnectionOptions();
         var tcp = new Option<string?>("--tcp") { Description = "Without a plant file: listen for TCP masters on [address:]port." };
         var udp = new Option<string?>("--udp") { Description = "Without a plant file: listen for UDP requests on [address:]port." };
+        var tls = new Option<string?>("--tls") { Description = "Without a plant file: listen for Modbus/TCP Security [MB-SEC] masters on [address:]port (normally 802). Needs --cert." };
+        var tlsOpts = new TlsOptions();
         var profile = new Option<string?>("--profile", "-P") { Description = "Without a plant file: library:ID or a profile file (default: generic device)." };
         var units = new Option<string[]>("--unit", "-u")
         {
@@ -38,23 +40,24 @@ internal static class EmulateCommand
         var cmd = new Command("emulate", "Run emulated devices from a plant file or a profile: points, state machines, write rules, quirks, replays.");
         cmd.Add(plantArg);
         foreach (var o in new Option[] { tcp, udp, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits,
-                     profile, units, replay, replayUnit, fallback, faults, duration, quiet, status })
+                     profile, units, replay, replayUnit, fallback, faults, duration, quiet, status, tls })
             cmd.Add(o);
+        tlsOpts.AddServerOptions(cmd);
 
         cmd.SetAction((r, ct) => CliApp.Guard(output, async () =>
         {
             PlantFile plant;
             if (r.GetValue(plantArg) is { } path)
             {
-                if (r.GetValue(tcp) is not null || r.GetValue(udp) is not null || r.GetValue(serial.Serial) is not null || r.GetValue(profile) is not null)
-                    throw new UsageException("Give a plant file or --profile/--tcp/--udp/--serial, not both.");
+                if (r.GetValue(tcp) is not null || r.GetValue(udp) is not null || r.GetValue(tls) is not null || r.GetValue(serial.Serial) is not null || r.GetValue(profile) is not null)
+                    throw new UsageException("Give a plant file or --profile/--tcp/--udp/--tls/--serial, not both.");
                 try { plant = PlantFile.Load(path); }
                 catch (Exception ex) when (ex is FormatException or JsonException or IOException)
                 {
                     throw new UsageException($"Plant '{path}': {ex.Message}");
                 }
             }
-            else plant = QuickPlant(r, serial, tcp, udp, profile, units, replay, replayUnit, fallback);
+            else plant = QuickPlant(r, serial, tcp, udp, tls, tlsOpts, profile, units, replay, replayUnit, fallback);
 
             if (r.GetValue(faults) is { Length: > 0 } extra)
                 plant = plant with { Endpoints = [.. plant.Endpoints.Select(e => e with { Faults = [.. e.Faults ?? [], .. extra] })] };
@@ -121,14 +124,18 @@ internal static class EmulateCommand
         return cmd;
     }
 
-    private static PlantFile QuickPlant(ParseResult r, ConnectionOptions serial, Option<string?> tcp, Option<string?> udp, Option<string?> profile,
-        Option<string[]> units, Option<string?> replay, Option<int?> replayUnit, Option<bool> fallback)
+    private static PlantFile QuickPlant(ParseResult r, ConnectionOptions serial, Option<string?> tcp, Option<string?> udp, Option<string?> tls, TlsOptions tlsOpts,
+        Option<string?> profile, Option<string[]> units, Option<string?> replay, Option<int?> replayUnit, Option<bool> fallback)
     {
         var tcpText = r.GetValue(tcp);
         var udpText = r.GetValue(udp);
+        var tlsText = r.GetValue(tls);
         var port = r.GetValue(serial.Serial);
-        if (new[] { tcpText, udpText, port }.Count(x => x is not null) != 1)
-            throw new UsageException("Give a plant file, or exactly one of --tcp, --udp or --serial (with --profile or --replay).");
+        if (new[] { tcpText, udpText, tlsText, port }.Count(x => x is not null) != 1)
+            throw new UsageException("Give a plant file, or exactly one of --tcp, --udp, --tls or --serial (with --profile or --replay).");
+        if (tlsText is not null && r.GetValue(tlsOpts.Cert) is null)
+            throw new UsageException("--tls needs --cert (make test certificates with 'mbtb cert make').");
+        _ = tlsOpts.GetRoles(r); // bad role rules are usage errors
 
         var profileRef = r.GetValue(profile);
         DeviceProfile resolved;
@@ -148,6 +155,16 @@ internal static class EmulateCommand
         {
             Tcp = tcpText,
             Udp = udpText,
+            Tls = tlsText,
+            Security = tlsText is null ? null : new PlantSecurity
+            {
+                Certificate = r.GetValue(tlsOpts.Cert),
+                Key = r.GetValue(tlsOpts.Key),
+                Password = r.GetValue(tlsOpts.Password),
+                ClientCa = r.GetValue(tlsOpts.Ca),
+                RequireClientCertificate = !r.GetValue(tlsOpts.NoClientCert),
+                Roles = r.GetValue(tlsOpts.Roles) is { Length: > 0 } rules ? [.. rules] : null,
+            },
             Serial = port,
             BaudRate = r.GetValue(serial.Baud),
             Parity = parity,

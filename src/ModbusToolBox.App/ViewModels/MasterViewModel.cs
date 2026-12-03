@@ -250,7 +250,7 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
             _poller.Start();
             Status = $"Connected: {transport.Description}, {Link.Framing} framing.";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException or System.Net.Sockets.SocketException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or System.Security.Authentication.AuthenticationException or FormatException or IOException or UnauthorizedAccessException or TimeoutException or System.Net.Sockets.SocketException or InvalidOperationException or ArgumentException)
         {
             Status = $"Connect failed: {ex.Message}";
         }

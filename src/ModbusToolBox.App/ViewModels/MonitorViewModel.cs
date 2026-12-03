@@ -246,7 +246,7 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
                     {
                         LinkKind.Tcp => Engine.Monitoring.ProxyTarget.Tcp(ProxyTarget.Host, ProxyTarget.Port, ProxyTarget.Framing),
                         LinkKind.Serial => Engine.Monitoring.ProxyTarget.Serial(ProxyTarget.ToSerialSettings(), ProxyTarget.Framing),
-                        _ => throw new InvalidOperationException("The proxy forwards to a TCP device or a serial line, not UDP."),
+                        _ => throw new InvalidOperationException("The proxy forwards to a TCP device or a serial line, not UDP or TLS."),
                     };
                     if (Mode == MonitorMode.Gateway)
                     {
@@ -263,7 +263,7 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
                     {
                         LinkKind.Tcp => _proxy.StartTcp(new IPEndPoint(ParseAddress(ProxyListen.Host), ProxyListen.Port), target, ProxyListen.Framing),
                         LinkKind.Serial => await _proxy.StartSerialAsync(ProxyListen.ToSerialSettings(), ProxyListen.Framing, target),
-                        _ => throw new InvalidOperationException("The proxy accepts masters over TCP or a serial line, not UDP."),
+                        _ => throw new InvalidOperationException("The proxy accepts masters over TCP or a serial line, not UDP or TLS."),
                     };
                     ListeningPort = _proxyEndpoint.LocalEndPoint?.Port;
                     Status = $"{_proxyEndpoint.Description}.";

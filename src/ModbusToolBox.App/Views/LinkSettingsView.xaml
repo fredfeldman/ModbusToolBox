@@ -32,5 +32,30 @@
         <Label Content="Framing" />
         <ComboBox ItemsSource="{x:Static vm:Choices.Framings}" DisplayMemberPath="Label" SelectedValuePath="Value"
                   SelectedValue="{Binding Framing}" MinWidth="150" />
+
+        <!-- Modbus/TCP Security [MB-SEC] -->
+        <StackPanel Orientation="Horizontal" Visibility="{Binding IsTls, Converter={StaticResource BoolToVisibility}}">
+            <Label Content="Certificate" />
+            <TextBox Text="{Binding CertificatePath, UpdateSourceTrigger=PropertyChanged}" Width="170"
+                     ToolTip="Our certificate with its private key (.pfx/.p12, or .pem with the key in it). 'mbtb cert make' makes test certificates." />
+            <Button Content="…" MinWidth="0" Padding="6,1" ToolTip="Choose the certificate file" Click="BrowseCertificate" />
+            <Label Content="Password" />
+            <PasswordBox x:Name="CertPassword" Width="70" PasswordChanged="CertPasswordChanged" ToolTip="Password of the .pfx (empty if none)" />
+            <Label Content="Trusted CA" />
+            <TextBox Text="{Binding CaPath, UpdateSourceTrigger=PropertyChanged}" Width="150"
+                     ToolTip="CA certificate the other side's certificate must chain to (PEM, DER or PFX). Empty = Windows trusted roots." />
+            <Button Content="…" MinWidth="0" Padding="6,1" ToolTip="Choose the CA certificate file" Click="BrowseCa" />
+            <CheckBox Content="Accept any server certificate" IsChecked="{Binding AllowUntrusted}" VerticalAlignment="Center" Margin="8,0,0,0"
+                      Visibility="{Binding IsTlsClient, Converter={StaticResource BoolToVisibility}}"
+                      ToolTip="Testing only: still encrypted, but the server isn't authenticated." />
+            <CheckBox Content="Require client certificate" IsChecked="{Binding RequireClientCertificate}" VerticalAlignment="Center" Margin="8,0,6,0"
+                      Visibility="{Binding IsTlsServer, Converter={StaticResource BoolToVisibility}}"
+                      ToolTip="[MB-SEC] mutual authentication. Untick only to test masters that have no certificate." />
+            <StackPanel Orientation="Horizontal" Visibility="{Binding IsTlsServer, Converter={StaticResource BoolToVisibility}}">
+                <Label Content="Roles" />
+                <TextBox Text="{Binding Roles, UpdateSourceTrigger=PropertyChanged}" Width="190"
+                         ToolTip="[MB-SEC] role rules, e.g. viewer=read; operator=read,6; engineer=*. A role not listed gets exception 01. Empty = any trusted client may do anything." />
+            </StackPanel>
+        </StackPanel>
     </WrapPanel>
 </UserControl>

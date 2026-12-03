@@ -172,7 +172,7 @@ public sealed partial class EmulationViewModel : ObservableObject, IAsyncDisposa
         ReloadLibrary();
     }
 
-    public LinkSettingsViewModel Link { get; } = new();
+    public LinkSettingsViewModel Link { get; } = new() { IsServer = true };
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(UseProfile))] private bool _usePlant;
     [ObservableProperty] private string? _plantPath;
@@ -221,6 +221,19 @@ public sealed partial class EmulationViewModel : ObservableObject, IAsyncDisposa
         {
             LinkKind.Tcp => new PlantEndpoint { Tcp = $"{Host()}:{Link.Port}", Framing = framing },
             LinkKind.Udp => new PlantEndpoint { Udp = $"{Host()}:{Link.Port}", Framing = framing },
+            LinkKind.Tls => new PlantEndpoint
+            {
+                Tls = $"{Host()}:{Link.Port}",
+                Framing = framing,
+                Security = new PlantSecurity
+                {
+                    Certificate = Link.CertificatePath.Trim().Length > 0 ? Link.CertificatePath.Trim() : throw new FormatException("TLS needs a server certificate (.pfx or .pem)."),
+                    Password = Link.CertificatePassword.Length > 0 ? Link.CertificatePassword : null,
+                    ClientCa = Link.CaPath.Trim().Length > 0 ? Link.CaPath.Trim() : null,
+                    RequireClientCertificate = Link.RequireClientCertificate,
+                    Roles = Link.Roles.Trim().Length > 0 ? [.. Link.Roles.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)] : null,
+                },
+            },
             _ => new PlantEndpoint
             {
                 Serial = Link.PortName ?? throw new FormatException("Choose a serial port."),
@@ -301,7 +314,7 @@ public sealed partial class EmulationViewModel : ObservableObject, IAsyncDisposa
 
     private void OnActivity(PlantEndpointRun run, SimulatorActivity a)
     {
-        var line = SimulatorViewModel.Describe(a) + (a.Note is { } n ? $"  — {n}" : "");
+        var line = SimulatorViewModel.Describe(a);
         if (LogActivity) Activity.Append($"[{run.Name}] {line}");
         foreach (var d in Devices)
             if (d.Endpoint == run && (a.UnitId == d.UnitId || a.UnitId is null || a.Broadcast))

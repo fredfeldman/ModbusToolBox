@@ -167,7 +167,8 @@ public sealed class ModbusMaster(IModbusTransport transport, FramingMode framing
             Transport.DiscardInput();
             await Transport.SendAsync(adu, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is TransportClosedException or IOException or TimeoutException or UnauthorizedAccessException or System.Net.Sockets.SocketException)
+        catch (Exception ex) when (ex is TransportClosedException or IOException or TimeoutException or UnauthorizedAccessException or System.Net.Sockets.SocketException
+            or System.Security.Authentication.AuthenticationException)
         {
             await CloseQuietlyAsync().ConfigureAwait(false);
             return result with { Outcome = TransactionOutcome.TransportError, Error = ex.Message };

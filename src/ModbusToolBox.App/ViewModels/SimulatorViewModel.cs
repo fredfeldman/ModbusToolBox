@@ -72,7 +72,7 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
         Link.Host = "0.0.0.0";
     }
 
-    public LinkSettingsViewModel Link { get; } = new();
+    public LinkSettingsViewModel Link { get; } = new() { IsServer = true };
 
     [ObservableProperty] private string _units = "1";
     [ObservableProperty] private string? _profilePath;
@@ -111,7 +111,7 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
         {
             var units = ParseUnits(Units);
             var profile = string.IsNullOrWhiteSpace(ProfilePath) ? null : DeviceProfile.Load(ProfilePath);
-            var sim = new ModbusSimulator { UnknownUnit = UnknownUnit };
+            var sim = new ModbusSimulator { UnknownUnit = UnknownUnit, Roles = Link.IsTls ? Link.CreateRoles() : null };
             foreach (var u in units) sim.AddDevice(u, profile);
             foreach (var f in Faults) sim.Faults.Add(f);
             sim.Activity += a => _ui.Post(() => { if (LogActivity) Activity.Append(Describe(a)); });
@@ -120,6 +120,7 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
             {
                 LinkKind.Tcp => sim.StartTcp(new IPEndPoint(ParseAddress(Link.Host), Link.Port), Link.Framing),
                 LinkKind.Udp => sim.StartUdp(new IPEndPoint(ParseAddress(Link.Host), Link.Port), Link.Framing),
+                LinkKind.Tls => sim.StartTls(new IPEndPoint(ParseAddress(Link.Host), Link.Port), Link.CreateTlsServerOptions(), Link.Framing),
                 _ => await sim.StartSerialAsync(Link.ToSerialSettings(), Link.Framing),
             };
             _endpoints.Add(endpoint);
@@ -132,7 +133,7 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
             Status = $"Running: {endpoint.Description}; unit(s) {string.Join(", ", units)}; {profile?.Name ?? "generic device"}.";
             _refresh = new Timer(_ => _ui.Post(RefreshPoints), null, 500, 500);
         }
-        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or System.Security.Authentication.AuthenticationException or FormatException or IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException
                                        or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
         {
             Status = $"Start failed: {ex.Message}";
@@ -238,8 +239,8 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
         var time = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         switch (a.Kind)
         {
-            case ActivityKind.Connected: return $"{time}  {a.Link} connected";
-            case ActivityKind.Disconnected: return $"{time}  {a.Link} disconnected";
+            case ActivityKind.Connected: return $"{time}  {a.Link} connected{(a.Note is null ? "" : $" ({a.Note})")}";
+            case ActivityKind.Disconnected: return $"{time}  {a.Link} disconnected{(a.Note is null ? "" : $" ({a.Note})")}";
             case ActivityKind.FramingError: return $"{time}  {a.Link}  ! {a.Note}";
         }
         var request = a.Request is null ? "malformed request" : FunctionCodeInfo.Describe((byte)a.Request.Function);
@@ -253,7 +254,8 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
         };
         if (a.ResponsePdu is not null && a.ResponseAdu is null) reply += " (not sent)";
         var faults = a.Faults.Count > 0 ? $"  [fault: {string.Join("; ", a.Faults)}]" : "";
-        return $"{time}  {a.Link}  unit {a.UnitId}{(a.Broadcast ? " (broadcast)" : "")}  {request} -> {reply}{faults}";
+        var note = a.Note is not null ? $"  — {a.Note}" : "";
+        return $"{time}  {a.Link}  unit {a.UnitId}{(a.Broadcast ? " (broadcast)" : "")}  {request} -> {reply}{faults}{note}";
     }
 
     public async ValueTask DisposeAsync() => await StopAsync();

@@ -14,6 +14,8 @@ internal static class SimulateCommand
         var serial = new ConnectionOptions();
         var tcp = new Option<string?>("--tcp") { Description = "Listen for TCP masters: [address:]port, e.g. 502 or 127.0.0.1:1502." };
         var udp = new Option<string?>("--udp") { Description = "Listen for UDP requests: [address:]port." };
+        var tls = new Option<string?>("--tls") { Description = "Listen for Modbus/TCP Security [MB-SEC] masters: [address:]port, normally 802. Needs --cert; --ca names the CA client certificates must chain to." };
+        var tlsOpts = new TlsOptions();
         var units = new Option<string[]>("--unit", "-u")
         {
             Description = "Unit addresses to simulate: 5, 1-4 or 1,2,7. Repeatable. Default 1.",
@@ -32,16 +34,20 @@ internal static class SimulateCommand
         var quiet = new Option<bool>("--quiet", "-q") { Description = "Don't log each request." };
 
         var cmd = new Command("simulate", "Simulate one or more slave devices (all function codes, FC 08 counters, event log) with optional fault injection.");
-        foreach (var o in new Option[] { tcp, udp, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits, units, profile, faults, unknown, duration, quiet })
+        foreach (var o in new Option[] { tcp, udp, tls, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits, units, profile, faults, unknown, duration, quiet })
             cmd.Add(o);
+        tlsOpts.AddServerOptions(cmd);
 
         cmd.SetAction((r, ct) => CliApp.Guard(output, async () =>
         {
             var tcpText = r.GetValue(tcp);
             var udpText = r.GetValue(udp);
+            var tlsText = r.GetValue(tls);
             var port = r.GetValue(serial.Serial);
-            if (tcpText is null && udpText is null && port is null)
-                throw new UsageException("Give at least one of --tcp, --udp or --serial.");
+            if (tcpText is null && udpText is null && tlsText is null && port is null)
+                throw new UsageException("Give at least one of --tcp, --udp, --tls or --serial.");
+            var roles = tlsOpts.GetRoles(r);
+            var tlsServer = tlsText is null ? null : tlsOpts.GetServerOptions(r);
 
             DeviceProfile? deviceProfile = null;
             if (r.GetValue(profile) is { } path)
@@ -61,6 +67,7 @@ internal static class SimulateCommand
                     "0b" => UnknownUnitPolicy.GatewayTargetFailedToRespond,
                     _ => UnknownUnitPolicy.Ignore,
                 },
+                Roles = roles,
             };
             foreach (var u in ParseUnits(r.GetValue(units)!)) sim.AddDevice(u, deviceProfile);
             foreach (var f in r.GetValue(faults) ?? [])
@@ -82,6 +89,8 @@ internal static class SimulateCommand
                     endpoints.Add(sim.StartTcp(ParseListen(tcpText), ConnectionOptions.NetworkFraming(r.GetValue(serial.FramingOpt))));
                 if (udpText is not null)
                     endpoints.Add(sim.StartUdp(ParseListen(udpText), ConnectionOptions.NetworkFraming(r.GetValue(serial.FramingOpt))));
+                if (tlsText is not null)
+                    endpoints.Add(sim.StartTls(ParseListen(tlsText), tlsServer!, ConnectionOptions.NetworkFraming(r.GetValue(serial.FramingOpt))));
                 if (port is not null)
                 {
                     var (settings, framing) = serial.GetSerialSettings(r, port);
@@ -93,6 +102,11 @@ internal static class SimulateCommand
                     output.WriteLine($"Simulating unit(s) {string.Join(", ", sim.Devices.Keys.Order())}: {deviceProfile?.Name ?? "generic device"}.");
                     foreach (var e in endpoints) output.WriteLine($"Listening: {e.Description}");
                     foreach (var f in sim.Faults.Rules) output.WriteLine($"Fault: {f}");
+                    if (tlsServer is not null)
+                    {
+                        output.WriteLine($"TLS certificate: {tlsServer.Certificate.Subject}, client certificate {(tlsServer.RequireClientCertificate ? "required" : "optional")}.");
+                        output.WriteLine(sim.Roles is { } rules ? $"Roles: {rules}" : "Roles: none set; any trusted client may do anything.");
+                    }
                     output.WriteLine(r.GetValue(duration) > 0 ? $"Running for {r.GetValue(duration)} s." : "Press Ctrl+C to stop.");
                 }
 
@@ -157,8 +171,8 @@ internal static class SimulateCommand
         var time = DateTime.Now.ToString("HH:mm:ss.fff") + (endpoint is null ? "" : $"  [{endpoint}]");
         switch (a.Kind)
         {
-            case ActivityKind.Connected: return $"{time}  {a.Link} connected";
-            case ActivityKind.Disconnected: return $"{time}  {a.Link} disconnected";
+            case ActivityKind.Connected: return $"{time}  {a.Link} connected{(a.Note is null ? "" : $" ({a.Note})")}";
+            case ActivityKind.Disconnected: return $"{time}  {a.Link} disconnected{(a.Note is null ? "" : $" ({a.Note})")}";
             case ActivityKind.FramingError: return $"{time}  {a.Link}  ! {a.Note} [{Convert.ToHexString(a.RequestAdu ?? [])}]";
         }
 
