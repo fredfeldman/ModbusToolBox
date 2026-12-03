@@ -54,6 +54,11 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
     private NpcapCapture? _capture;
     private SimulatorEndpoint? _proxyEndpoint;
     private Timer? _refresh;
+    private Engine.Logging.RollingLog? _log;
+    private Engine.Logging.MonitorTrafficLog? _logger;
+
+    /// <summary>Rolling traffic log on disk for live sources (PLAN.md §3.10).</summary>
+    public TrafficLogSettingsViewModel Log { get; } = new("monitor");
 
     public MonitorViewModel(IUiDispatcher ui)
     {
@@ -288,6 +293,7 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
         await StopCoreAsync();
         _analyzer?.Finish();
         _monitor?.Flush(CaptureClock.NowUs);
+        StopLog();
         UpdateStatistics();
         Status = $"Stopped. {_all.Count} record(s).";
     }
@@ -378,6 +384,22 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
         monitor.RecordAdded += r => _ui.Post(() => { if (ReferenceEquals(_monitor, monitor)) AddRow(r, notify: true); });
         monitor.RecordUpdated += r => _ui.Post(() => { if (ReferenceEquals(_monitor, monitor)) UpdateRow(r); });
         OnPropertyChanged(nameof(Monitor));
+        StopLog();
+        if (Mode != MonitorMode.File)
+        {
+            try
+            {
+                if (Log.Open() is { } log)
+                {
+                    _log = log;
+                    _logger = new Engine.Logging.MonitorTrafficLog(monitor, log);
+                }
+            }
+            catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Log.Status = $"Not logging: {ex.Message}";
+            }
+        }
         return monitor;
     }
 
@@ -481,5 +503,21 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
         _ => IPAddress.TryParse(host, out var a) ? a : throw new FormatException($"'{host}' is not an IP address of this computer."),
     };
 
-    public async ValueTask DisposeAsync() => await StopCoreAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await StopCoreAsync();
+        StopLog();
+    }
+
+    private void StopLog()
+    {
+        _logger?.Dispose();
+        _logger = null;
+        if (_log is { } log)
+        {
+            log.Dispose();
+            Log.Closed(log);
+        }
+        _log = null;
+    }
 }

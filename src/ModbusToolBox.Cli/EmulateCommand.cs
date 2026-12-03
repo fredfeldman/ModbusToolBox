@@ -36,18 +36,30 @@ internal static class EmulateCommand
         var duration = new Option<double>("--duration") { Description = "Stop after this many seconds (0 = run until Ctrl+C)." };
         var quiet = new Option<bool>("--quiet", "-q") { Description = "Don't log each request." };
         var status = new Option<double>("--status") { Description = "Print every device's state and point values this often (seconds)." };
+        var project = new Option<string?>("--project") { Description = "Run the project's emulation (its plant file, or its profile on its listener)." };
 
         var cmd = new Command("emulate", "Run emulated devices from a plant file or a profile: points, state machines, write rules, quirks, replays.");
         cmd.Add(plantArg);
         foreach (var o in new Option[] { tcp, udp, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits,
-                     profile, units, replay, replayUnit, fallback, faults, duration, quiet, status, tls })
+                     profile, units, replay, replayUnit, fallback, faults, duration, quiet, status, tls, project })
             cmd.Add(o);
         tlsOpts.AddServerOptions(cmd);
 
         cmd.SetAction((r, ct) => CliApp.Guard(output, async () =>
         {
             PlantFile plant;
-            if (r.GetValue(plantArg) is { } path)
+            if (r.GetValue(project) is { } projectPath)
+            {
+                if (r.GetValue(plantArg) is not null || r.GetValue(tcp) is not null || r.GetValue(udp) is not null || r.GetValue(tls) is not null || r.GetValue(serial.Serial) is not null || r.GetValue(profile) is not null)
+                    throw new UsageException("Give --project, a plant file or --profile/--tcp/--udp/--tls/--serial, not more than one.");
+                var proj = ProjectOptions.LoadFile(projectPath);
+                try { plant = proj.LoadEmulationPlant() ?? throw new UsageException($"Project '{projectPath}' has no emulation setup (a plant, or a profile with listen settings)."); }
+                catch (Exception ex) when (ex is FormatException or JsonException or IOException)
+                {
+                    throw new UsageException($"Project emulation: {ex.Message}");
+                }
+            }
+            else if (r.GetValue(plantArg) is { } path)
             {
                 if (r.GetValue(tcp) is not null || r.GetValue(udp) is not null || r.GetValue(tls) is not null || r.GetValue(serial.Serial) is not null || r.GetValue(profile) is not null)
                     throw new UsageException("Give a plant file or --profile/--tcp/--udp/--tls/--serial, not both.");

@@ -85,16 +85,22 @@ internal static class TestCommand
     private static Command BuildRun(TextWriter output)
     {
         var c = new Common();
-        var file = new Argument<string>("sequence") { Description = "Test sequence file (.json)." };
+        var file = new Argument<string?>("sequence") { Description = "Test sequence file (.json). With --project it may be left out: the project's sequence is run.", Arity = ArgumentArity.ZeroOrOne };
         var check = new Option<bool>("--check") { Description = "Only load and check the sequence; don't connect." };
+        var project = new Option<string?>("--project") { Description = "Project file: its Tests connection, unit and sequence are used unless given here." };
         var cmd = new Command("run", "Run a test sequence: steps of request → expected value, exception or time limit. Exit code 4 when a step fails.");
         cmd.Add(file);
         cmd.Add(check);
+        cmd.Add(project);
         c.AddTo(cmd);
 
         cmd.SetAction((r, ct) => CliApp.Guard(output, async () =>
         {
-            var seq = LoadSequence(r.GetValue(file)!);
+            var proj = r.GetValue(project) is { } pp ? ProjectOptions.LoadFile(pp) : null;
+            var path = r.GetValue(file)
+                       ?? (proj?.Tests?.DefaultSequence is { } ps ? proj.Resolve(ps) : null)
+                       ?? throw new UsageException(proj is null ? "Give a sequence file." : "The project has no test sequence chosen; give a sequence file.");
+            var seq = LoadSequence(path);
             var steps = Count(seq.Steps);
             output.WriteLine($"{seq.Name}: {steps} request step(s){(seq.Profile is { } p ? $", profile {p}" : "")}.");
             if (r.GetValue(check)) return ExitCodes.Ok;
@@ -102,8 +108,8 @@ internal static class TestCommand
 
             // The sequence's timeout applies unless --timeout is given.
             TimeSpan? timeout = seq.TimeoutMs is { } ms && r.GetResult(c.Conn.Timeout) is null or { Implicit: true } ? TimeSpan.FromMilliseconds(ms) : null;
-            await using var master = c.Conn.CreateMaster(r, output, timeout);
-            var unit = c.GetUnit(r);
+            await using var master = proj is not null && !c.Conn.HasLink(r) ? ProjectMaster(proj, r, c, output, timeout) : c.Conn.CreateMaster(r, output, timeout);
+            var unit = c.GetUnit(r) ?? (proj?.Tests is { } pt ? (byte)pt.Unit : null);
             output.WriteLine($"{master.Transport.Description}, {master.Framing} framing, unit {unit ?? seq.Unit}.");
             var report = await TestSequenceRunner.RunAsync(seq, master, unit, c.Printer(r, output), ct);
             return c.Finish(r, output, report);
@@ -112,6 +118,22 @@ internal static class TestCommand
 
         static int Count(List<TestStep> steps) =>
             steps.Sum(s => s.Repeat is { } n ? n * Count(s.Steps ?? []) : s.Read is not null || s.Write is not null || s.Raw is not null ? 1 : 0);
+    }
+
+    /// <summary>A master on the project's Tests connection (else the master's, else the only one).</summary>
+    private static ModbusMaster ProjectMaster(Project.ProjectFile project, ParseResult r, Common c, TextWriter output, TimeSpan? timeout)
+    {
+        var conn = ProjectOptions.Lookup(() => project.Tests?.Connection is { } name ? project.GetConnection(name)
+            : project.DefaultConnection() ?? throw new KeyNotFoundException("The project names no connection for tests; give --tcp/--serial/…"));
+        if (timeout is null && r.GetResult(c.Conn.Timeout) is { Implicit: false }) timeout = TimeSpan.FromMilliseconds(r.GetValue(c.Conn.Timeout));
+        ModbusMaster master;
+        try { master = conn.CreateMaster(project.BaseDirectory, timeout); }
+        catch (Exception ex) when (ex is FormatException or IOException or System.Security.Cryptography.CryptographicException or InvalidOperationException)
+        {
+            throw new UsageException($"Connection '{conn.Name}': {ex.Message}");
+        }
+        if (r.GetValue(c.Conn.Trace)) ConnectionOptions.AttachTrace(master, output);
+        return master;
     }
 
     private static TestSequence LoadSequence(string path)

@@ -1,0 +1,744 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Modbus Tool Box project",
+  "description": "Connections, devices with profile tag maps, poll groups, simulator, emulation, test and monitor setups and log settings; open it in the app or use it with \u0027mbtb \u2026 --project\u0027. Schema version 1.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "integer"
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "connections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tcp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "udp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tls": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "security": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "certificate": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "password": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ca": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "insecure": {
+                "type": "boolean"
+              },
+              "serverName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "requireClientCertificate": {
+                "type": "boolean"
+              },
+              "roles": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "serial": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "baudRate": {
+            "type": "integer"
+          },
+          "parity": {
+            "type": "string"
+          },
+          "dataBits": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stopBits": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "framing": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeoutMs": {
+            "type": "integer"
+          },
+          "retries": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "connection": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": "integer"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "points": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "intervalMs": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "master": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "connection": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "type": "integer"
+        },
+        "retries": {
+          "type": "integer"
+        },
+        "pollGroups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "unit": {
+                "type": "integer"
+              },
+              "table": {
+                "type": "string"
+              },
+              "start": {
+                "type": "integer"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "intervalMs": {
+                "type": "integer"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "type": {
+                "enum": [
+                  "u16",
+                  "s16",
+                  "hex",
+                  "bin",
+                  "u32",
+                  "s32",
+                  "f32",
+                  "u64",
+                  "s64",
+                  "f64",
+                  "bcd",
+                  "ascii"
+                ]
+              },
+              "order": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "simulator": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "listen": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "tcp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "udp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tls": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "security": {
+              "$ref": "#/properties/connections/items/properties/security"
+            },
+            "serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "baudRate": {
+              "type": "integer"
+            },
+            "parity": {
+              "type": "string"
+            },
+            "dataBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stopBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "framing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutMs": {
+              "type": "integer"
+            },
+            "retries": {
+              "type": "integer"
+            }
+          }
+        },
+        "units": {
+          "type": "string"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unknownUnit": {
+          "type": "string"
+        },
+        "faults": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "emulation": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "plant": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "listen": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "tcp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "udp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tls": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "security": {
+              "$ref": "#/properties/connections/items/properties/security"
+            },
+            "serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "baudRate": {
+              "type": "integer"
+            },
+            "parity": {
+              "type": "string"
+            },
+            "dataBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stopBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "framing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutMs": {
+              "type": "integer"
+            },
+            "retries": {
+              "type": "integer"
+            }
+          }
+        },
+        "units": {
+          "type": "string"
+        },
+        "replay": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "replayFallback": {
+          "type": "boolean"
+        }
+      }
+    },
+    "tests": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "connection": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": "integer"
+        },
+        "sequence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sequences": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "monitor": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "serial": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "tcp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "udp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tls": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "security": {
+              "$ref": "#/properties/connections/items/properties/security"
+            },
+            "serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "baudRate": {
+              "type": "integer"
+            },
+            "parity": {
+              "type": "string"
+            },
+            "dataBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stopBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "framing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutMs": {
+              "type": "integer"
+            },
+            "retries": {
+              "type": "integer"
+            }
+          }
+        },
+        "listen": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "tcp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "udp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tls": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "security": {
+              "$ref": "#/properties/connections/items/properties/security"
+            },
+            "serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "baudRate": {
+              "type": "integer"
+            },
+            "parity": {
+              "type": "string"
+            },
+            "dataBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stopBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "framing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutMs": {
+              "type": "integer"
+            },
+            "retries": {
+              "type": "integer"
+            }
+          }
+        },
+        "target": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "tcp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "udp": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tls": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "security": {
+              "$ref": "#/properties/connections/items/properties/security"
+            },
+            "serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "baudRate": {
+              "type": "integer"
+            },
+            "parity": {
+              "type": "string"
+            },
+            "dataBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stopBits": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "framing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutMs": {
+              "type": "integer"
+            },
+            "retries": {
+              "type": "integer"
+            }
+          }
+        },
+        "replyTimeoutMs": {
+          "type": "integer"
+        },
+        "gatewayUnits": {
+          "type": "string"
+        },
+        "serverPorts": {
+          "type": "string"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "faults": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "log": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "folder": {
+          "type": "string"
+        },
+        "maxFileMb": {
+          "type": "number"
+        },
+        "maxFiles": {
+          "type": "integer"
+        },
+        "master": {
+          "type": "boolean"
+        },
+        "monitor": {
+          "type": "boolean"
+        }
+      }
+    },
+    "$schema": {
+      "type": "string"
+    }
+  }
+}

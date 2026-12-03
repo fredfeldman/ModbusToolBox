@@ -1,3 +1,4 @@
+using System.IO;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
@@ -309,6 +310,123 @@ public sealed class MainViewModel : IAsyncDisposable, System.ComponentModel.INot
     public TestsViewModel Tests { get; }
     public DashboardViewModel Dashboard { get; }
     public ProfileEditorViewModel ProfileEditor { get; }
+
+    // ---------------- projects (PLAN.md §3.10) ----------------
+
+    private Project.ProjectFile? _project;
+    private string? _projectPath;
+
+    /// <summary>The open project file, or null for an unsaved setup.</summary>
+    public string? ProjectPath
+    {
+        get => _projectPath;
+        private set
+        {
+            _projectPath = value;
+            Changed(nameof(ProjectPath));
+            Changed(nameof(WindowTitle));
+        }
+    }
+
+    public string ProjectName => _project?.Name ?? "Untitled";
+
+    public string WindowTitle => $"Modbus Tool Box {AppVersion} — {ProjectName}{(ProjectPath is { } p ? $" ({p})" : "")}";
+
+    public static string AppVersion { get; } =
+        typeof(MainViewModel).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            is [System.Reflection.AssemblyInformationalVersionAttribute v, ..] ? v.InformationalVersion : "?";
+
+    private string _projectStatus = "";
+
+    /// <summary>What the last project command did.</summary>
+    public string ProjectStatus
+    {
+        get => _projectStatus;
+        private set { _projectStatus = value; Changed(nameof(ProjectStatus)); }
+    }
+
+    private void Changed(string name) => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
+
+    /// <summary>Stops everything that runs (master, simulator, emulation, monitor, tests) before another project is set up.</summary>
+    private async Task StopAllAsync()
+    {
+        await Master.DisconnectAsync();
+        await Simulator.StopAsync();
+        await Emulation.StopAsync();
+        await Monitor.StopAsync();
+        await Tests.StopAsync();
+    }
+
+    /// <summary>Opens a project: every tab is set from it; nothing is started.</summary>
+    public async Task<string> OpenProjectAsync(string path)
+    {
+        Project.ProjectFile project;
+        try { project = Project.ProjectFile.Load(path); }
+        catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
+        {
+            return ProjectStatus = $"Can't open {path}: {ex.Message}";
+        }
+        await StopAllAsync();
+        var notes = ProjectMapper.Apply(project, this);
+        _project = project;
+        ProjectPath = Path.GetFullPath(path);
+        Changed(nameof(ProjectName));
+        return ProjectStatus = notes.Count == 0
+            ? $"Opened {project.Name}."
+            : $"Opened {project.Name}, with problems: {string.Join(" ", notes)}";
+    }
+
+    /// <summary>Saves the app's setup as a project (keeping parts of the open project the app doesn't show).</summary>
+    public string SaveProject(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var dir = Path.GetDirectoryName(full);
+            var name = _project?.Name is { } n && ProjectPath is not null && string.Equals(ProjectPath, full, StringComparison.OrdinalIgnoreCase)
+                ? n
+                : Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(full));
+            // Paths in the previous project are relative to its own folder; saving elsewhere re-bases them.
+            var previous = _project is { } old && old.BaseDirectory is { } oldDir && !string.Equals(oldDir, dir, StringComparison.OrdinalIgnoreCase)
+                ? Rebase(old, oldDir, dir)
+                : _project;
+            var project = ProjectMapper.Capture(this, previous, name, dir);
+            var errors = project.Validate();
+            if (errors.Count > 0) return ProjectStatus = $"Not saved: {string.Join(" ", errors)}";
+            project.Save(full);
+            _project = project with { BaseDirectory = dir };
+            ProjectPath = full;
+            Changed(nameof(ProjectName));
+            return ProjectStatus = $"Saved {full}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
+        {
+            return ProjectStatus = $"Not saved: {ex.Message}";
+        }
+    }
+
+    /// <summary>Starts again with every tab's defaults kept as they are, but no project file.</summary>
+    public async Task NewProjectAsync()
+    {
+        await StopAllAsync();
+        _project = null;
+        ProjectPath = null;
+        Changed(nameof(ProjectName));
+        ProjectStatus = "New project: set up the tabs, then save it.";
+    }
+
+    /// <summary>The kept parts of a project with their paths made valid from another folder.</summary>
+    private static Project.ProjectFile Rebase(Project.ProjectFile p, string from, string? to)
+    {
+        string? R(string? path) => Project.ProjectPaths.MakeRelative(Project.ProjectPaths.Resolve(path, from), to);
+        return p with
+        {
+            // A bare library id ("generic-vfd") stays; a file reference moves with the project.
+            Devices = [.. p.Devices.Select(d => d with { Profile = d.Profile is { } prof && File.Exists(Project.ProjectPaths.Resolve(prof, from)) ? R(prof) : d.Profile })],
+            Connections = [.. p.Connections.Select(c => c.Security is { } s ? c with { Security = s with { Certificate = R(s.Certificate), Key = R(s.Key), Ca = R(s.Ca) } } : c)],
+            Tests = p.Tests is { } t ? t with { Sequences = [.. t.Sequences.Select(x => R(x)!)] } : null,
+        };
+    }
 
     public MasterViewModel Master { get; }
     public SimulatorViewModel Simulator { get; }

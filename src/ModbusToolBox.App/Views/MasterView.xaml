@@ -110,8 +110,10 @@
 
             <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
 
+            <TabControl Grid.Column="2" Padding="4">
             <!-- Live grid -->
-            <DockPanel Grid.Column="2">
+            <TabItem Header=" Poll group values ">
+            <DockPanel>
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,4,0,4">
                     <TextBlock Text="{Binding SelectedGroup.Name, StringFormat='Live values: {0}'}" Style="{StaticResource SectionTitle}" Margin="0,0,12,0" />
                     <TextBlock Text="Edit a value and press Enter to write it (FC 05 / 06 / 16)." Foreground="{StaticResource MutedBrush}"
@@ -136,6 +138,64 @@
                     </DataGrid.Columns>
                 </DataGrid>
             </DockPanel>
+            </TabItem>
+
+            <!-- Tag map: a device profile read as named values -->
+            <TabItem Header=" Tag map " x:Name="TagTab">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Style="{StaticResource Panel}" Margin="0,2,0,6">
+                        <StackPanel>
+                            <WrapPanel>
+                                <Label Content="Profile" />
+                                <ComboBox ItemsSource="{Binding TagLibrary}" SelectedItem="{Binding SelectedTagLibrary}" Width="210"
+                                          DisplayMemberPath="Name" ToolTip="Pick a library profile" />
+                                <TextBox Text="{Binding TagProfile, UpdateSourceTrigger=PropertyChanged}" Width="230"
+                                         ToolTip="library:id or a profile file (.json)" />
+                                <Button Content="Browse…" Click="BrowseTagProfile" MinWidth="0" />
+                                <Label Content="Unit" />
+                                <TextBox Text="{Binding TagUnit}" Width="40" />
+                                <Label Content="Every (ms)" />
+                                <TextBox Text="{Binding TagIntervalMs}" Width="55" />
+                                <Button Content="Load" Command="{Binding LoadTagMapCommand}" FontWeight="SemiBold" />
+                                <Button Content="Clear" Command="{Binding ClearTagMapCommand}" IsEnabled="{Binding HasTagMap}" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding TagStatus}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock DockPanel.Dock="Bottom" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"
+                               Text="Edit a value and press Enter to write it: a number (unit optional), an enum label, ON/OFF or text. Values are scaled and encoded by the point's type." />
+                    <DataGrid ItemsSource="{Binding Tags}" FontFamily="{StaticResource Mono}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" IsReadOnly="True" Width="170" />
+                            <DataGridTextColumn Header="Value" Binding="{Binding Value, UpdateSourceTrigger=LostFocus}" Width="190">
+                                <DataGridTextColumn.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="IsEnabled" Value="{Binding IsWritable}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Changed}" Value="True">
+                                                <Setter Property="Background" Value="#FFF4C7" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTextColumn.CellStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Error" Binding="{Binding Error}" IsReadOnly="True" Width="150">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Raw (hex)" Binding="{Binding Raw}" IsReadOnly="True" Width="130" />
+                            <DataGridTextColumn Header="Address" Binding="{Binding Where}" IsReadOnly="True" Width="95" />
+                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" IsReadOnly="True" Width="75" />
+                            <DataGridTextColumn Header="Read at" Binding="{Binding Time}" IsReadOnly="True" Width="90" />
+                            <DataGridTextColumn Header="Description" Binding="{Binding Description}" IsReadOnly="True" Width="*" FontFamily="Segoe UI" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            </TabControl>
         </Grid>
 
         <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
@@ -146,6 +206,7 @@
                 <TextBlock Text="Traffic" Style="{StaticResource SectionTitle}" Margin="0,4,12,4" />
                 <CheckBox Content="Record" IsChecked="{Binding TraceEnabled}" />
                 <Button Content="Clear" Command="{Binding ClearTrafficCommand}" />
+                <views:TrafficLogSettingsView DataContext="{Binding Log}" Margin="16,0,0,0" />
             </StackPanel>
             <ListBox ItemsSource="{Binding Traffic}" Style="{StaticResource LogList}" />
         </DockPanel>

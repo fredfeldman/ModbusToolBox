@@ -22,7 +22,10 @@ JUnit XML and HTML reports; `mbtb test run|compliance|soak|schema`; Tests and Da
 and M9 (Modbus/TCP Security: TLS 1.2/1.3 client and server with mutual certificates and [MB-SEC] roles,
 `mbtb cert make|show|check`, `--tls` on every master command and on `simulate`/`emulate`, TLS plant endpoints,
 a TLS link in the app; TLS probing of port 802 in discovery; version 1.0.0, app icon; portable zip and signed
-MSIX from `build/package.ps1`) implemented, 551 tests passing. The [MB-SEC] code has only been run against
+MSIX from `build/package.ps1`) and M10 (project files with the setup of every tab and paths relative to the
+project, `--project` on the CLI, `mbtb project new|show|check|schema`; a device profile as the Master tab's tag
+map and `read`/`write --point`, `mbtb poll`; register map CSV import/export, `mbtb map import|export` and in the
+profile editor; rolling JSON-lines traffic log for the master and the monitor, `--log`) implemented, 588 tests passing. The [MB-SEC] code has only been run against
 our own TLS server, not a third-party device. The compliance check passes our simulator with 0 failures on TCP,
 RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
 third-party devices. Serial auto-detect is tested against a simulated mismatched line
@@ -237,6 +240,14 @@ Done in M8:
 - Import/export register maps from CSV.
 - Rolling traffic log to disk with size limits.
 
+Done in M10:
+- Project files (`*.mbtb.json`, `schemas/project.schema.json` from `mbtb project schema`, in the new `ModbusToolBox.Project` assembly) hold named connections (TCP, UDP, TLS with certificate paths, serial), devices (connection, unit, profile, optional point list, interval), the Master tab (connection, tag map device, poll groups), the Simulator tab, the Emulation tab (a plant file, or a profile/replay on one listener), the Tests tab (connection, unit, sequences), the Monitor tab (mode and its links) and the log settings. Paths are stored relative to the project file (kept absolute when more than two folders up); `library:id` profile references are kept as they are. Passwords are never written by the app. Opening a project sets every tab and starts nothing. `mbtb project check` loads everything the project points to (profiles and the points devices name, plant, sequences, certificates) and exits 4 on problems.
+- CLI: `--project` with `--connection`/`--device` on `read`, `write`, `poll`, `test run` (its connection, unit and default sequence), `emulate` and `monitor`/`proxy`/`gateway` (its log settings). Options given on the command line win.
+- Tag map: the profile's readable points are read in blocks merged across gaps of up to 8 registers, at most 125 registers or 2000 bits per read, per table. When a device refuses a merged read with exception 02/03, the block is split into runs of adjacent points, then into single points. Values are decoded by the emulation runtime (type, word order, scale/offset), shown with unit, enum label and named bits. The Master tab has a "Tag map" view next to the poll group values; editing a writable tag writes it (FC 05/06, or 15/16 for wider types). `read --point`, `write --point` (number, enum label, ON/OFF or text) and `mbtb poll` (all devices of a project, or one; `--changes`) use the same code.
+- CSV: columns name, table, address, type, order, scale, offset, unit, access, size, description, enum, with common aliases from vendor sheets (Tag, Register Type, Data Type, UOM, R/W …), comma/semicolon/tab auto-detected, decimal commas, quoted multi-line cells, 0-based addresses or `--one-based`, and Modicon references (40001, 300010) when there is no table column. Every row is checked and reported by line; overlaps are warnings. Export writes UTF-8 with BOM for Excel. Every library profile survives export → import.
+- Traffic log: JSON lines with the same fields as the monitor's `.jsonl` export, files named `master-`/`monitor-yyyyMMdd-HHmmss-fff.jsonl`, a new file at the size limit (default 10 MB) and the oldest deleted past the file count (default 10); files are never renamed, so a reader can tail the newest. The monitor log holds each record until its reply or "no reply" issue is known. In the app each tab has a Log switch with folder and limits; on the CLI `--log <folder> --log-size <MB> --log-files <n>`.
+- Not done: the C# script hook and YAML sequences stay deferred; a project doesn't hold the Discovery tab or the frame tools.
+
 ---
 
 ## 4. Architecture
@@ -259,7 +270,9 @@ ModbusToolBox.sln
 │  │                             profile learner, record/replay, SunSpec import.
 │  │  └─ Testing/                Test sequences + runner, compliance check, soak test, link
 │  │                             statistics, fault hints, JUnit/HTML reports.
-│  ├─ ModbusToolBox.Project      Project file model, CSV/JSON import/export, PCAPNG writer.
+│  ├─ ModbusToolBox.Project      Project file model and checker, register map CSV import/export.
+│  │                             (The PCAPNG writer lives in Engine/Monitoring; the tag map in
+│  │                             Engine/Tags and the rolling log in Engine/Logging.)
 │  ├─ ModbusToolBox.App          WPF UI (MVVM).
 │  └─ ModbusToolBox.Cli          `mbtb read|write|scan|sim|emulate|monitor|test …`
 ├─ profiles/                     Shipped device profile library (generic meter, VFD, PLC I/O,
@@ -295,6 +308,7 @@ Rules:
 | M7 | Device emulation | Profile schema + editor; profile runtime with state machine and quirks; plant files on serial multi-drop and TCP; learn-from-device and record/replay; SunSpec import; `mbtb emulate` headless; 5+ profiles in the library |
 | M8 | Test sequences, compliance check, soak, dashboard | JUnit report from CLI; compliance report on the simulator lists 0 failures, and injected faults are caught |
 | M9 | TLS ([MB-SEC]), UDP, polish, installer | Mutual-TLS session against a test server; signed installer/portable exe |
+| M10 | Projects & logging | Project files open/save in the app and drive the CLI; profile as master tag map; CSV register maps; rolling traffic log |
 
 Done in M9 (release build): `powershell -File build/package.ps1 [-CertificatePath x.pfx | -DevCertificate]` publishes the app
 and `mbtb` as self-contained single-file x64 executables (no .NET install needed; about 88 MB together), signs them, zips them

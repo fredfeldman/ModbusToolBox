@@ -5,6 +5,9 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ModbusToolBox.Engine;
+using ModbusToolBox.Engine.Emulation;
+using ModbusToolBox.Engine.Logging;
+using ModbusToolBox.Engine.Tags;
 using ModbusToolBox.Engine.Testing;
 using ModbusToolBox.Protocol;
 using ModbusToolBox.Protocol.Data;
@@ -184,10 +187,18 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
     private readonly IUiDispatcher _ui;
     private Poller? _poller;
     private IDisposable? _statistics;
+    private TagMap? _tagMap;
+    private RollingLog? _log;
+    private MasterTrafficLog? _logger;
 
     public MasterViewModel(IUiDispatcher ui)
     {
         _ui = ui;
+        foreach (var p in ProfileLibrary.List()) TagLibrary.Add(p);
+        Log.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(TrafficLogSettingsViewModel.Enabled) && IsConnected) RestartLog();
+        };
         Groups.CollectionChanged += (_, e) =>
         {
             foreach (PollGroupViewModel g in e.NewItems ?? Array.Empty<PollGroupViewModel>()) g.PropertyChanged += OnGroupChanged;
@@ -209,6 +220,110 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
     public bool IsDisconnected => !IsConnected;
     public ObservableCollection<PollGroupViewModel> Groups { get; } = [];
     public BoundedLog Traffic { get; } = new(2000);
+
+    /// <summary>Rolling traffic log on disk (PLAN.md §3.10).</summary>
+    public TrafficLogSettingsViewModel Log { get; } = new("master");
+
+    // ---- tag map: a device profile read as named, scaled values (PLAN.md §3.10) ----
+
+    /// <summary>library:id or a profile file. Applied with <see cref="LoadTagMapCommand"/>.</summary>
+    [ObservableProperty] private string _tagProfile = "";
+    [ObservableProperty] private int _tagUnit = 1;
+    [ObservableProperty] private int _tagIntervalMs = 1000;
+    [ObservableProperty] private string _tagStatus = "No tag map. Choose a device profile and press Load to read its points by name.";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasTagMap))] private string? _tagMapName;
+    [ObservableProperty] private LibraryProfile? _selectedTagLibrary;
+
+    public ObservableCollection<LibraryProfile> TagLibrary { get; } = [];
+    public ObservableCollection<TagRow> Tags { get; } = [];
+    public bool HasTagMap => TagMapName is not null;
+
+    /// <summary>The tag map in use: its profile reference, unit and interval (for saving a project).</summary>
+    public (string Profile, int Unit, int IntervalMs)? TagMapSettings { get; private set; }
+
+    partial void OnSelectedTagLibraryChanged(LibraryProfile? value)
+    {
+        if (value is not null) TagProfile = $"{ProfileLibrary.Scheme}{value.Id}";
+    }
+
+    partial void OnTagUnitChanged(int value) => PushGroups();
+    partial void OnTagIntervalMsChanged(int value) => PushGroups();
+
+    /// <summary>Loads <see cref="TagProfile"/> as the tag map: its readable points are polled in as few reads as the limits allow.</summary>
+    [RelayCommand]
+    public void LoadTagMap()
+    {
+        if (string.IsNullOrWhiteSpace(TagProfile)) { ClearTagMap(); return; }
+        try
+        {
+            if (TagUnit is < 0 or > 255) throw new FormatException("Unit must be 0–255.");
+            if (TagIntervalMs < 10) throw new FormatException("Interval must be at least 10 ms.");
+            var profile = ProfileLibrary.Resolve(TagProfile.Trim());
+            var map = TagMap.FromProfile(profile);
+            _tagMap = map;
+            Tags.Clear();
+            foreach (var p in map.Points) Tags.Add(new TagRow(p, WriteTag));
+            TagMapName = profile.Name;
+            TagMapSettings = (TagProfile.Trim(), TagUnit, TagIntervalMs);
+            TagStatus = $"{profile.Name}: {map.Points.Count} point(s) in {map.Blocks.Count} read(s), unit {TagUnit}.{(IsConnected ? "" : " Connect to read them.")}";
+            PushGroups();
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or System.Text.Json.JsonException or KeyNotFoundException)
+        {
+            TagStatus = $"Can't load the tag map: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public void ClearTagMap()
+    {
+        _tagMap = null;
+        Tags.Clear();
+        TagMapName = null;
+        TagMapSettings = null;
+        TagStatus = "No tag map.";
+        PushGroups();
+    }
+
+    private void ApplyTags(PollResult r)
+    {
+        if (_tagMap is not { } map || map.Blocks.FirstOrDefault(b => b.Id == r.Group.Id) is not { } block) return;
+        var values = map.Apply(block, r.Transaction, out var replanned);
+        if (replanned)
+        {
+            TagStatus = $"{TagMapName}: the device refused a read across several points; now {map.Blocks.Count} read(s).";
+            PushGroups();
+            return;
+        }
+        foreach (var v in values)
+            Tags.FirstOrDefault(t => ReferenceEquals(t.Point, v.Point))?.Update(v);
+    }
+
+    private void WriteTag(TagRow row, string text) => _ = WriteTagAsync(row, text);
+
+    /// <summary>Writes an edited tag: the text may be a value with or without its unit, an enum label, ON/OFF or text.</summary>
+    internal async Task WriteTagAsync(TagRow row, string text)
+    {
+        if (Master is not { } master) { TagStatus = "Connect first to write."; return; }
+        var p = row.Point;
+        var value = text.Trim();
+        if (p.Unit is { Length: > 0 } u && value.EndsWith(u, StringComparison.Ordinal)) value = value[..^u.Length].Trim();
+        // "Running (1)" as shown for enums: the number in brackets.
+        if (value.EndsWith(')') && value.LastIndexOf('(') is > 0 and var open) value = value[(open + 1)..^1];
+        try
+        {
+            var request = TagMap.BuildWrite(p, value);
+            var t = await master.ExecuteAsync((byte)TagUnit, request);
+            TagStatus = t.IsSuccess ? $"Wrote {p.Name} = {value}."
+                : t.Response is ExceptionResponse e ? $"Write of {p.Name} refused: exception {(byte)e.Code:X2} {e.Code}." : $"Write of {p.Name} failed: {t.Outcome} {t.Error}";
+            if (_poller is { } poller && _tagMap?.Blocks.FirstOrDefault(b => b.Points.Contains(p)) is { } block)
+                await poller.PollOnceAsync(block.ToPollGroup((byte)TagUnit, TimeSpan.FromMilliseconds(TagIntervalMs)));
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidOperationException or OverflowException)
+        {
+            TagStatus = $"Can't write '{text}' to {p.Name}: {ex.Message}";
+        }
+    }
 
     /// <summary>Counters for the dashboard; reset on every connect.</summary>
     public LinkStatistics Statistics { get; } = new();
@@ -244,7 +359,12 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
                 Traffic.Append($"{(e.TimestampUs - origin.Value) / 1000.0,12:0.000} ms  {(e.Direction == TrafficDirection.Sent ? "TX" : "RX")}  {Hex(e.Data)}");
             });
             _poller = new Poller(master);
-            _poller.Polled += r => _ui.Post(() => Groups.FirstOrDefault(g => g.Id == r.Group.Id)?.Apply(r));
+            _poller.Polled += r => _ui.Post(() =>
+            {
+                if (Groups.FirstOrDefault(g => g.Id == r.Group.Id) is { } g) g.Apply(r);
+                else ApplyTags(r);
+            });
+            StartLog(master);
             IsConnected = true;
             PushGroups();
             _poller.Start();
@@ -266,6 +386,7 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
             _statistics?.Dispose();
             _statistics = null;
             await p.StopAsync();
+            StopLog();
             await p.Master.DisposeAsync();
         }
         IsConnected = false;
@@ -286,6 +407,21 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
         };
         Groups.Add(g);
         SelectedGroup = g;
+    }
+
+    /// <summary>Replaces the poll groups (opening a project).</summary>
+    public void ReplaceGroups(IEnumerable<Project.ProjectPollGroup> groups)
+    {
+        Groups.Clear();
+        foreach (var g in groups)
+        {
+            Groups.Add(new PollGroupViewModel(Write, g.ToPollGroup())
+            {
+                Format = g.Type,
+                WordOrder = ValueFormats.ParseWordOrder(g.Order),
+            });
+        }
+        SelectedGroup = Groups.FirstOrDefault();
     }
 
     private bool HasSelection => SelectedGroup is not null;
@@ -326,7 +462,43 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
             if (g.ToModel(out var error) is { } m) models.Add(m);
             else g.Status = error!;
         }
+        if (_tagMap is { } map && TagUnit is >= 0 and <= 255 && TagIntervalMs >= 10)
+            models.AddRange(map.Blocks.Select(b => b.ToPollGroup((byte)TagUnit, TimeSpan.FromMilliseconds(TagIntervalMs))));
         _poller.SetGroups(models);
+    }
+
+    private void StartLog(ModbusMaster master)
+    {
+        try
+        {
+            if (Log.Open() is { } log)
+            {
+                _log = log;
+                _logger = new MasterTrafficLog(master, log, Link.Describe());
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log.Status = $"Not logging: {ex.Message}";
+        }
+    }
+
+    private void StopLog()
+    {
+        _logger?.Dispose();
+        _logger = null;
+        if (_log is { } log)
+        {
+            log.Dispose();
+            Log.Closed(log);
+        }
+        _log = null;
+    }
+
+    private void RestartLog()
+    {
+        StopLog();
+        if (Master is { } m) StartLog(m);
     }
 
     /// <summary>Writes an edited grid value: FC 05 for a coil, FC 06 for one register, FC 16 for wider values.</summary>

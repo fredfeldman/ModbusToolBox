@@ -1,5 +1,6 @@
 using System.CommandLine;
 using ModbusToolBox.Engine;
+using ModbusToolBox.Engine.Logging;
 using ModbusToolBox.Engine.Monitoring;
 using ModbusToolBox.Engine.Simulation;
 using ModbusToolBox.Framing;
@@ -22,15 +23,21 @@ internal static class MonitorCommand
         public readonly Option<bool> Quiet = new("--quiet", "-q") { Description = "Don't print each frame; only the summary." };
         public readonly Option<bool> ProblemsOnly = new("--problems") { Description = "Print only frames with problems (errors, exceptions, no reply, unmatched replies)." };
         public readonly Option<int> ReplyTimeout = new("--reply-timeout") { Description = "A request with no reply after this many ms is reported as unanswered.", DefaultValueFactory = _ => 1000 };
+        public readonly LogOptions Log = new();
+        public readonly Option<string?> Project = new("--project") { Description = "Project file: its log settings are used (log.monitor) unless --log is given." };
+        private MonitorTrafficLog? _log;
 
         public void AddTo(Command c)
         {
-            foreach (var o in new Option[] { Save, Duration, Quiet, ProblemsOnly, ReplyTimeout }) c.Add(o);
+            foreach (var o in new Option[] { Save, Duration, Quiet, ProblemsOnly, ReplyTimeout, Project }) c.Add(o);
+            Log.AddTo(c);
         }
 
-        /// <summary>Prints records as they come and issues as they're found.</summary>
+        /// <summary>Prints records as they come and issues as they're found, and starts the rolling log.</summary>
         public void Attach(ParseResult r, BusMonitor monitor, TextWriter output)
         {
+            var project = r.GetValue(Project) is { } path ? ProjectOptions.LoadFile(path) : null;
+            if (Log.Open(r, "monitor", project, output) is { } rolling) _log = new MonitorTrafficLog(monitor, rolling);
             if (r.GetValue(Quiet)) return;
             var problemsOnly = r.GetValue(ProblemsOnly);
             var printed = new Dictionary<long, int>();
@@ -71,6 +78,13 @@ internal static class MonitorCommand
 
         public int Finish(ParseResult r, BusMonitor monitor, IReadOnlyList<CapturedPacket> packets, TextWriter output)
         {
+            if (_log is { } log)
+            {
+                log.Dispose();
+                log.Log.Dispose();
+                output.WriteLine($"Logged {log.Log.LinesWritten} record(s) to {log.Log.Options.Folder} ({log.Log.FilesStarted} file(s) started){(log.Log.Errors > 0 ? $"; {log.Log.Errors} write error(s): {log.Log.LastError}" : "")}.");
+                _log = null;
+            }
             output.WriteLine(monitor.Statistics.ToString());
             var records = monitor.Records;
             foreach (var path in r.GetValue(Save) ?? [])

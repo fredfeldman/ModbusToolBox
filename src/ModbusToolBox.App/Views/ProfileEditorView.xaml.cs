@@ -41,6 +41,26 @@ public partial class ProfileEditorView : UserControl
         if (dialog.ShowDialog() == true) vm.Save(dialog.FileName);
     }
 
+    private const string CsvFilter = "Register map CSV (*.csv)|*.csv|Text files (*.txt)|*.txt|All files|*.*";
+
+    private void ImportCsv(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Filter = CsvFilter, Title = "Import register map CSV" };
+        if (dialog.ShowDialog() != true || Vm is not { } vm) return;
+        var oneBased = MessageBox.Show(Window.GetWindow(this)!,
+            "Are the addresses register numbers counted from 1 (as many manuals list them)?\n\nYes: address = number − 1.  No: 0-based protocol addresses.\n" +
+            "(Modicon references such as 40001 without a table column are recognised either way.)",
+            "Import register map", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        vm.ImportCsv(dialog.FileName, oneBased);
+    }
+
+    private void ExportCsv(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        var dialog = new SaveFileDialog { Filter = CsvFilter, Title = "Export register map CSV", FileName = vm.Name + ".csv" };
+        if (dialog.ShowDialog() == true) vm.ExportCsv(dialog.FileName);
+    }
+
     private void Emulate(object sender, RoutedEventArgs e)
     {
         if (EnsurePath()) Vm!.EmulateCommand.Execute(null);

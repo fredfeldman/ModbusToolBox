@@ -24,7 +24,8 @@ public static class ProfileSchema
         "Steps of request → expected reply, value, exception or time limit, run with 'mbtb test run sequence.json'.",
         Testing.TestSequence.JsonOptions);
 
-    private static string Generate(Type type, string title, string description, JsonSerializerOptions? baseOptions = null)
+    /// <summary>A JSON Schema for any of the tool's file types, with the shared conventions (formulas, targets, "$schema").</summary>
+    public static string Generate(Type type, string title, string description, JsonSerializerOptions? baseOptions = null)
     {
         var options = new JsonSerializerOptions(baseOptions ?? Simulation.DeviceProfile.JsonOptions) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
         var exporter = new JsonSchemaExporterOptions

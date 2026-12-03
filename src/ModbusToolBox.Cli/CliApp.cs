@@ -1,5 +1,6 @@
 using System.CommandLine;
 using ModbusToolBox.Engine;
+using ModbusToolBox.Engine.Tags;
 using ModbusToolBox.Framing;
 using ModbusToolBox.Protocol;
 using ModbusToolBox.Protocol.Data;
@@ -47,6 +48,9 @@ public static class CliApp
         root.Add(DiscoveryCommand.BuildProbe(output));
         root.Add(TestCommand.Build(output));
         root.Add(CertCommand.Build(output));
+        root.Add(ProjectCommand.BuildPoll(output));
+        root.Add(ProjectCommand.BuildProject(output));
+        root.Add(ProjectCommand.BuildMap(output));
         return root;
     }
 
@@ -65,14 +69,20 @@ public static class CliApp
         order.AcceptOnlyFromAmong(ValueFormats.WordOrderNames);
         var poll = new Option<int>("--poll", "-p") { Description = "Repeat every N ms until Ctrl+C (0 = read once)." };
         var times = new Option<int>("--times") { Description = "Stop polling after this many reads (0 = no limit)." };
+        var proj = new ProjectOptions();
+        var log = new LogOptions();
+        var point = new Option<string[]>("--point") { Description = "Read profile points by name instead of an address (repeatable): scaled, typed, with units and enum labels. Needs --profile or a --device with a profile.", AllowMultipleArgumentsPerToken = false };
+        var profile = new Option<string?>("--profile", "-P") { Description = "Profile for --point (library:id or a file). Default: the --device's." };
 
-        var cmd = new Command("read", "Read coils, discrete inputs or registers.");
+        var cmd = new Command("read", "Read coils, discrete inputs or registers, or profile points by name.");
         conn.AddTo(cmd);
-        foreach (var o in new Option[] { type, address, count, format, order, poll, times }) cmd.Add(o);
+        proj.AddTo(cmd);
+        log.AddTo(cmd);
+        foreach (var o in new Option[] { type, address, count, format, order, poll, times, point, profile }) cmd.Add(o);
 
         cmd.SetAction((r, ct) => Guard(output, async () =>
         {
-            var unit = conn.GetUnit(r);
+            if (r.GetValue(point) is { Length: > 0 } names) return await ReadPointsAsync(r, conn, proj, log, profile, names, poll, times, output, ct);
             var start = Numbers.ParseUShort(r.GetValue(address)!, "--address");
             var n = r.GetValue(count);
             if (n < 1) throw new UsageException("--count must be at least 1.");
@@ -92,7 +102,8 @@ public static class CliApp
             };
             WarnIfInvalid(output, request);
 
-            await using var master = conn.CreateMaster(r, output);
+            await using var target = MasterTarget.Open(r, conn, proj, log, output);
+            var (master, unit) = (target.Master, target.Unit);
             output.WriteLine($"{master.Transport.Description}, {master.Framing} framing, unit {unit}: {FunctionCodeInfo.Describe((byte)request.Function)} from {start}, quantity {quantity}");
 
             var interval = r.GetValue(poll);
@@ -126,22 +137,42 @@ public static class CliApp
         var order = new Option<string>("--word-order", "-w") { Description = "Register order for 32/64-bit values.", DefaultValueFactory = _ => "abcd" };
         order.AcceptOnlyFromAmong(ValueFormats.WordOrderNames);
         var multiple = new Option<bool>("--multiple", "-m") { Description = "Always use FC 15/16, even for one coil or register." };
-        var values = new Argument<string[]>("values") { Description = "Values to write (registers: decimal or 0x hex; coils: 1/0/on/off).", Arity = ArgumentArity.OneOrMore };
+        var values = new Argument<string[]>("values") { Description = "Values to write (registers: decimal or 0x hex; coils: 1/0/on/off; a point: its value in engineering units, an enum label or text).", Arity = ArgumentArity.OneOrMore };
+        var proj = new ProjectOptions();
+        var log = new LogOptions();
+        var point = new Option<string?>("--point") { Description = "Write a profile point by name: the value is scaled and encoded by the point's type. Needs --profile or a --device with a profile." };
+        var profile = new Option<string?>("--profile", "-P") { Description = "Profile for --point (library:id or a file). Default: the --device's." };
 
-        var cmd = new Command("write", "Write coils or holding registers.");
+        var cmd = new Command("write", "Write coils or holding registers, or a profile point by name.");
         conn.AddTo(cmd);
-        foreach (var o in new Option[] { type, address, format, order, multiple }) cmd.Add(o);
+        proj.AddTo(cmd);
+        log.AddTo(cmd);
+        foreach (var o in new Option[] { type, address, format, order, multiple, point, profile }) cmd.Add(o);
         cmd.Add(values);
 
         cmd.SetAction((r, ct) => Guard(output, async () =>
         {
-            var unit = conn.GetUnit(r);
             var start = Numbers.ParseUShort(r.GetValue(address)!, "--address");
             var texts = r.GetValue(values)!;
             var forceMultiple = r.GetValue(multiple);
 
             ModbusRequest request;
-            if (r.GetValue(type) == "coil")
+            MasterTarget? opened = null;
+            if (r.GetValue(point) is { } pointName)
+            {
+                if (texts.Length != 1) throw new UsageException("--point takes one value (quote text with spaces).");
+                opened = MasterTarget.Open(r, conn, proj, log, output);
+                var p = FindPoint(opened.LoadProfile(r.GetValue(profile)), pointName);
+                try { request = TagMap.BuildWrite(p, texts[0], forceMultiple); }
+                catch (Exception ex) when (ex is FormatException or InvalidOperationException)
+                {
+                    await opened.DisposeAsync();
+                    throw new UsageException(ex.Message);
+                }
+                start = p.Address;
+                output.WriteLine($"{p.Name} = {texts[0]} → {p.Table} {p.Address}{(p.Width > 1 ? $"–{p.Address + p.Width - 1}" : "")}");
+            }
+            else if (r.GetValue(type) == "coil")
             {
                 var coils = texts.Select(CliValues.ParseCoil).ToArray();
                 request = coils.Length == 1 && !forceMultiple
@@ -159,7 +190,8 @@ public static class CliApp
             }
             WarnIfInvalid(output, request);
 
-            await using var master = conn.CreateMaster(r, output);
+            await using var target = opened ?? MasterTarget.Open(r, conn, proj, log, output);
+            var (master, unit) = (target.Master, target.Unit);
             output.WriteLine($"{master.Transport.Description}, {master.Framing} framing, unit {unit}: {FunctionCodeInfo.Describe((byte)request.Function)} at {start}");
             var t = await master.ExecuteAsync(unit, request, ct);
             var exit = Report(output, t, master);
@@ -167,6 +199,39 @@ public static class CliApp
             return exit;
         }));
         return cmd;
+    }
+
+    /// <summary>read --point: reads the named points through a tag map and prints them.</summary>
+    private static async Task<int> ReadPointsAsync(ParseResult r, ConnectionOptions conn, ProjectOptions proj, LogOptions log, Option<string?> profile,
+        string[] names, Option<int> poll, Option<int> times, TextWriter output, CancellationToken ct)
+    {
+        await using var target = MasterTarget.Open(r, conn, proj, log, output);
+        var p = target.LoadProfile(r.GetValue(profile)) ?? throw new UsageException("--point needs --profile or a --device with a profile.");
+        var map = ProjectOptions.Lookup(() => TagMap.FromProfile(p, names));
+        var master = target.Master;
+        output.WriteLine($"{master.Transport.Description}, {master.Framing} framing, unit {target.Unit}: {map.Points.Count} point(s) of {p.Name} in {map.Blocks.Count} read(s)");
+        var interval = r.GetValue(poll);
+        var limit = r.GetValue(times);
+        var exit = ExitCodes.Ok;
+        for (var i = 1; ; i++)
+        {
+            exit = ExitCodes.Ok;
+            foreach (var v in await map.ReadAsync(master, target.Unit, ct))
+            {
+                if (!v.IsOk) exit = Math.Max(exit, v.Error!.StartsWith("Exception", StringComparison.Ordinal) ? ExitCodes.ExceptionResponse : ExitCodes.NoValidReply);
+                output.WriteLine($"{v.Point.Name,-28} {(v.IsOk ? v.Display : "! " + v.Error),-30} {(v.IsOk ? v.RawText : "")}");
+            }
+            if (interval <= 0 || (limit > 0 && i >= limit) || ct.IsCancellationRequested) break;
+            try { await Task.Delay(interval, ct); } catch (OperationCanceledException) { break; }
+        }
+        return exit;
+    }
+
+    private static Engine.Emulation.PointDefinition FindPoint(Engine.Simulation.DeviceProfile? profile, string name)
+    {
+        if (profile is null) throw new UsageException("--point needs --profile or a --device with a profile.");
+        return profile.Points.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new UsageException($"No point '{name}' in {profile.Name}. It has: {string.Join(", ", profile.Points.Select(p => p.Name).Take(20))}{(profile.Points.Count > 20 ? ", …" : "")}.");
     }
 
     // ---------------- ports ----------------

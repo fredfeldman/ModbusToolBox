@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\ModbusToolBox.Engine\ModbusToolBox.Engine.csproj" />
     <ProjectReference Include="..\..\src\ModbusToolBox.Cli\ModbusToolBox.Cli.csproj" />
+    <ProjectReference Include="..\..\src\ModbusToolBox.Project\ModbusToolBox.Project.csproj" />
   </ItemGroup>
 
 </Project>

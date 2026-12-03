@@ -110,7 +110,7 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
         try
         {
             var units = ParseUnits(Units);
-            var profile = string.IsNullOrWhiteSpace(ProfilePath) ? null : DeviceProfile.Load(ProfilePath);
+            var profile = string.IsNullOrWhiteSpace(ProfilePath) ? null : Engine.Emulation.ProfileLibrary.Resolve(ProfilePath.Trim());
             var sim = new ModbusSimulator { UnknownUnit = UnknownUnit, Roles = Link.IsTls ? Link.CreateRoles() : null };
             foreach (var u in units) sim.AddDevice(u, profile);
             foreach (var f in Faults) sim.Faults.Add(f);

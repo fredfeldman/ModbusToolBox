@@ -95,17 +95,23 @@ internal sealed class ConnectionOptions
             SerialTiming = timing,
         });
 
-        if (r.GetValue(Trace))
-        {
-            long? origin = null;
-            master.Traffic += e =>
-            {
-                origin ??= e.TimestampUs;
-                var ms = (e.TimestampUs - origin.Value) / 1000.0;
-                output.WriteLine($"  {(e.Direction == TrafficDirection.Sent ? "TX" : "RX")} {ms,10:0.000} ms  {Convert.ToHexString(e.Data).Chunk(2).Select(c => new string(c)).Aggregate((a, b) => a + " " + b)}");
-            };
-        }
+        if (r.GetValue(Trace)) AttachTrace(master, output);
         return master;
+    }
+
+    /// <summary>A link option (--tcp, --udp, --tls or --serial) was given.</summary>
+    public bool HasLink(ParseResult r) => new[] { r.GetValue(Tcp), r.GetValue(Udp), r.GetValue(Tls), r.GetValue(Serial) }.Any(t => t is not null);
+
+    /// <summary>Prints every byte sent and received with timing (--trace).</summary>
+    public static void AttachTrace(ModbusMaster master, TextWriter output)
+    {
+        long? origin = null;
+        master.Traffic += e =>
+        {
+            origin ??= e.TimestampUs;
+            var ms = (e.TimestampUs - origin.Value) / 1000.0;
+            output.WriteLine($"  {(e.Direction == TrafficDirection.Sent ? "TX" : "RX")} {ms,10:0.000} ms  {Convert.ToHexString(e.Data).Chunk(2).Select(c => new string(c)).Aggregate((a, b) => a + " " + b)}");
+        };
     }
 
     /// <summary>Serial settings and framing from the serial options, with the [MB-SL] defaults.</summary>

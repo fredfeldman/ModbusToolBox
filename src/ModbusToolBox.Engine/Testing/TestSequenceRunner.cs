@@ -307,12 +307,7 @@ public sealed class TestSequenceRunner
         _ => $"{t.Outcome}: {t.Error}",
     };
 
-    private static string Show(PointDefinition p, double v)
-    {
-        if (p.Enum?.TryGetValue(v.ToString(CultureInfo.InvariantCulture), out var label) == true) return $"{label} ({v.ToString(CultureInfo.InvariantCulture)})";
-        var text = v.ToString(Math.Abs(v) >= 1e6 || v == Math.Round(v) ? "R" : "0.######", CultureInfo.InvariantCulture);
-        return p.Unit is { Length: > 0 } u ? $"{text} {u}" : text;
-    }
+    private static string Show(PointDefinition p, double v) => PointFormat.Show(p, v);
 
     // ---------------- formulas ----------------
 

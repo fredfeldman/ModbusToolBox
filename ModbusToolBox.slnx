@@ -4,6 +4,7 @@
     <Project Path="src/ModbusToolBox.Cli/ModbusToolBox.Cli.csproj" />
     <Project Path="src/ModbusToolBox.Engine/ModbusToolBox.Engine.csproj" />
     <Project Path="src/ModbusToolBox.Framing/ModbusToolBox.Framing.csproj" />
+    <Project Path="src/ModbusToolBox.Project/ModbusToolBox.Project.csproj" />
     <Project Path="src/ModbusToolBox.Protocol/ModbusToolBox.Protocol.csproj" />
     <Project Path="src/ModbusToolBox.Transport/ModbusToolBox.Transport.csproj" />
   </Folder>

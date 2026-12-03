@@ -1,0 +1,16 @@
+<UserControl x:Class="ModbusToolBox.App.Views.TrafficLogSettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Rolling traffic log on disk (PLAN.md §3.10): JSON lines, a new file at the size limit, oldest deleted past the file count. -->
+    <StackPanel Orientation="Horizontal">
+        <CheckBox Content="Log to disk" IsChecked="{Binding Enabled}" FontWeight="SemiBold"
+                  ToolTip="Write every frame to rolling JSON-lines files (the monitor's .jsonl format)." />
+        <TextBox Text="{Binding Folder}" Width="220" ToolTip="Folder for the log files" />
+        <Button Content="…" Click="BrowseFolder" MinWidth="0" Padding="6,1" ToolTip="Choose the folder" />
+        <Label Content="MB per file" />
+        <TextBox Text="{Binding MaxFileMb}" Width="45" />
+        <Label Content="Files" />
+        <TextBox Text="{Binding MaxFiles}" Width="40" />
+        <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+    </StackPanel>
+</UserControl>

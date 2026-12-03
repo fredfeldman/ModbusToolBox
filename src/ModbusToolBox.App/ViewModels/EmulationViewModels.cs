@@ -573,6 +573,48 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Reads a register map CSV (PLAN.md §3.10) into the point list: points with a name already in the list are
+    /// replaced, others are added. Returns the status line.
+    /// </summary>
+    public string ImportCsv(string path, bool oneBased = false)
+    {
+        Project.CsvImportResult result;
+        try { result = Project.RegisterMapCsv.Load(path, new Project.CsvImportOptions { OneBased = oneBased }); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Status = $"Can't read {path}: {ex.Message}";
+        }
+        Problems.Clear();
+        foreach (var e in result.Errors) Problems.Add(e);
+        foreach (var w in result.Warnings) Problems.Add("Warning: " + w);
+        if (!result.Success) return Status = $"Not imported: {result.Errors.Count} problem(s) in {Path.GetFileName(path)}.";
+        int added = 0, replaced = 0;
+        foreach (var p in result.Points)
+        {
+            var row = new EditorPointRow(p);
+            var i = Points.ToList().FindIndex(r => r.Name.Trim().Equals(p.Name, StringComparison.OrdinalIgnoreCase));
+            if (i >= 0) { Points[i] = row; replaced++; }
+            else { Points.Add(row); added++; }
+        }
+        return Status = $"Imported {Path.GetFileName(path)}: {added} point(s) added, {replaced} replaced{(result.Warnings.Count > 0 ? $", {result.Warnings.Count} warning(s)" : "")}. Validate, then save.";
+    }
+
+    /// <summary>Writes the form's points as a register map CSV. Returns the status line.</summary>
+    public string ExportCsv(string path, char separator = ',')
+    {
+        try
+        {
+            var points = Points.Select(r => r.ToPoint()).ToList();
+            Project.RegisterMapCsv.Save(path, points, separator);
+            return Status = $"Wrote {points.Count} point(s) to {path}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return Status = $"Not exported: {ex.Message}";
+        }
+    }
+
     [RelayCommand]
     public void AddPoint()
     {

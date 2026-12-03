@@ -159,9 +159,11 @@ public static class MonitorExport
     /// <summary>The tool's own log: one JSON object per record.</summary>
     public static void WriteJsonLines(TextWriter w, IEnumerable<MonitorRecord> records)
     {
-        foreach (var r in records)
-        {
-            var obj = new Dictionary<string, object?>
+        foreach (var r in records) w.WriteLine(ToJsonLine(r));
+    }
+
+    /// <summary>One record as a line of the tool's log (also used by the rolling traffic log).</summary>
+    public static string ToJsonLine(MonitorRecord r) => ToJsonLine(new Dictionary<string, object?>
             {
                 ["seq"] = r.Sequence,
                 ["time"] = r.Time.ToString("O", CultureInfo.InvariantCulture),
@@ -182,10 +184,11 @@ public static class MonitorExport
                 ["destination"] = r.Destination?.ToString(),
                 ["issues"] = r.Issues,
                 ["bytes"] = Convert.ToHexString(r.Bytes),
-            };
-            w.WriteLine(JsonSerializer.Serialize(obj.Where(kv => kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value), JsonOptions));
-        }
-    }
+            });
+
+    /// <summary>A log line from named fields; null fields are left out.</summary>
+    public static string ToJsonLine(IEnumerable<KeyValuePair<string, object?>> fields) =>
+        JsonSerializer.Serialize(fields.Where(kv => kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value), JsonOptions);
 
     /// <summary>Picks the format from the file extension: .pcapng/.pcap, .csv, or anything else as JSON lines.</summary>
     public static string Save(string path, IReadOnlyList<MonitorRecord> records, IEnumerable<CapturedPacket>? packets = null)
