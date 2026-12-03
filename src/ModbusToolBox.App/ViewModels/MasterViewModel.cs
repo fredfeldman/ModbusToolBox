@@ -246,6 +246,14 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
         if (value is not null) TagProfile = $"{ProfileLibrary.Scheme}{value.Id}";
     }
 
+    // A library reference typed or opened from a project shows in the dropdown too; a file clears it.
+    partial void OnTagProfileChanged(string value)
+    {
+        var id = value.Trim() is var t && t.StartsWith(ProfileLibrary.Scheme, StringComparison.OrdinalIgnoreCase) ? t[ProfileLibrary.Scheme.Length..] : null;
+        var match = id is null ? null : TagLibrary.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (!ReferenceEquals(match, SelectedTagLibrary)) SelectedTagLibrary = match;
+    }
+
     partial void OnTagUnitChanged(int value) => PushGroups();
     partial void OnTagIntervalMsChanged(int value) => PushGroups();
 
@@ -474,7 +482,7 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
             if (Log.Open() is { } log)
             {
                 _log = log;
-                _logger = new MasterTrafficLog(master, log, Link.Describe());
+                _logger = new MasterTrafficLog(master, log, master.Transport.Description);
             }
         }
         catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or ArgumentException)

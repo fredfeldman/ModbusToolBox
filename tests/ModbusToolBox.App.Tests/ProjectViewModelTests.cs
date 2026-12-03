@@ -97,6 +97,7 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
         // The device refused the read across the gap 3–9 once it was up; the map then read the two runs.
         Assert.Contains(lines, l => l.Contains("IllegalDataAddress", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("\"direction\":\"Response\"", StringComparison.Ordinal));
+        Assert.All(lines, l => Assert.Contains($"\"link\":\"TCP 127.0.0.1:{master.Link.Port}\"", l, StringComparison.Ordinal));
         Assert.Contains("Logged", master.Log.Status);
     }
 
@@ -127,6 +128,10 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
     public async Task Save_and_open_a_project_restores_every_tab_without_starting_anything()
     {
         var master = _vm.Master;
+        master.TagProfile = "library:generic-vfd";
+        Assert.Equal("generic-vfd", master.SelectedTagLibrary?.Id);
+        master.TagProfile = "my-drive.json";
+        Assert.Null(master.SelectedTagLibrary);
         master.TagProfile = "library:generic-vfd";
         master.TagUnit = 1;
         master.TagIntervalMs = 250;
@@ -160,6 +165,7 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
             Assert.Equal("Opened bench.", await other.OpenProjectAsync(path));
             Assert.Equal(port, other.Master.Link.Port);
             Assert.Equal("Generic variable-frequency drive", other.Master.TagMapName);
+            Assert.Equal("generic-vfd", other.Master.SelectedTagLibrary?.Id); // the dropdown shows it too
             Assert.Equal(250, other.Master.TagIntervalMs);
             Assert.Equal(9, other.Master.Tags.Count);
             Assert.Equal((10, 6), (other.Master.Groups[0].Start, other.Master.Groups[0].Count));
