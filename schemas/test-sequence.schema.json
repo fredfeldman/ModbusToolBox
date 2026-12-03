@@ -1,0 +1,358 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Modbus Tool Box test sequence",
+  "description": "Steps of request \u2192 expected reply, value, exception or time limit, run with \u0027mbtb test run sequence.json\u0027.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schemaVersion": {
+      "type": "integer"
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "profile": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "unit": {
+      "type": "integer"
+    },
+    "timeoutMs": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "stopOnFailure": {
+      "type": "boolean"
+    },
+    "variables": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read": {
+            "description": "A point name from the profile, or { table, address, count, type, order, scale, offset }.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "point": {
+                    "type": "string"
+                  },
+                  "table": {
+                    "enum": [
+                      "holding",
+                      "input",
+                      "coils",
+                      "discrete"
+                    ]
+                  },
+                  "address": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "0\u201365535, or \u00220x\u2026\u0022 hex."
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "type": {
+                    "enum": [
+                      "u16",
+                      "s16",
+                      "hex",
+                      "bin",
+                      "u32",
+                      "s32",
+                      "f32",
+                      "u64",
+                      "s64",
+                      "f64",
+                      "bcd",
+                      "ascii"
+                    ]
+                  },
+                  "order": {
+                    "enum": [
+                      "abcd",
+                      "cdab",
+                      "badc",
+                      "dcba"
+                    ]
+                  },
+                  "scale": {
+                    "type": "number"
+                  },
+                  "offset": {
+                    "type": "number"
+                  }
+                }
+              }
+            ]
+          },
+          "write": {
+            "description": "A point name from the profile, or { table, address, count, type, order, scale, offset }.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "point": {
+                    "type": "string"
+                  },
+                  "table": {
+                    "enum": [
+                      "holding",
+                      "input",
+                      "coils",
+                      "discrete"
+                    ]
+                  },
+                  "address": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "0\u201365535, or \u00220x\u2026\u0022 hex."
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "type": {
+                    "enum": [
+                      "u16",
+                      "s16",
+                      "hex",
+                      "bin",
+                      "u32",
+                      "s32",
+                      "f32",
+                      "u64",
+                      "s64",
+                      "f64",
+                      "bcd",
+                      "ascii"
+                    ]
+                  },
+                  "order": {
+                    "enum": [
+                      "abcd",
+                      "cdab",
+                      "badc",
+                      "dcba"
+                    ]
+                  },
+                  "scale": {
+                    "type": "number"
+                  },
+                  "offset": {
+                    "type": "number"
+                  }
+                }
+              }
+            ]
+          },
+          "raw": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delayMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "repeat": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "steps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/properties/steps/items"
+            }
+          },
+          "set": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "log": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "A number or a formula, e.g. \u0022Speed * 2\u0022."
+          },
+          "values": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "registers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer"
+            }
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "multiple": {
+            "type": "boolean"
+          },
+          "expect": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "value": {
+                "type": [
+                  "number",
+                  "string"
+                ],
+                "description": "A number or a formula, e.g. \u0022Speed * 2\u0022."
+              },
+              "tolerance": {
+                "type": "number"
+              },
+              "min": {
+                "type": [
+                  "number",
+                  "string"
+                ],
+                "description": "A number or a formula, e.g. \u0022Speed * 2\u0022."
+              },
+              "max": {
+                "type": [
+                  "number",
+                  "string"
+                ],
+                "description": "A number or a formula, e.g. \u0022Speed * 2\u0022."
+              },
+              "registers": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "exception": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "noReply": {
+                "type": "boolean"
+              },
+              "pdu": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "waitMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "everyMs": {
+            "type": "integer"
+          },
+          "unit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "save": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -16,7 +16,12 @@ app) and M7 (device profiles v2 with typed and scaled points, value sources, for
 write rules, power cycle and quirks; JSON Schemas; plant files on TCP, UDP and serial multi-drop;
 learn-from-device and from captures; record/replay of proxy captures; SunSpec profile builder;
 `mbtb emulate` / `profile list|show|check|schema` / `learn` / `sunspec`; 6 library profiles; Emulation tab
-with a live panel per device and a profile editor in the app) implemented, 439 tests passing. Serial auto-detect is tested against a simulated mismatched line
+with a live panel per device and a profile editor in the app) and M8 (test sequences with profile point names,
+variables, loops and waits; built-in compliance check; soak test; link statistics with plain-language hints;
+JUnit XML and HTML reports; `mbtb test run|compliance|soak|schema`; Tests and Dashboard tabs in the app)
+implemented, 515 tests passing. The compliance check passes our simulator with 0 failures on TCP,
+RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
+third-party devices. Serial auto-detect is tested against a simulated mismatched line
 only, not yet on real RS-485 hardware. The app's view
 models are tested headless against the simulator over loopback TCP, and the app was driven by hand end
 to end over TCP. RTU frame splitting is tested at 9600–115200 baud with exact byte times and with
@@ -26,7 +31,7 @@ The simulator runs
 on the first version of the device-profile schema (§3.3), with the generic device as the default
 profile. Serial code paths are tested over an in-memory pipe; the serial port itself is still untried
 on real hardware or a com0com pair. Not yet in M3: value scripts (functions only: counter, ramp, sine,
-random). Date: 2026-12-02.
+random). Date: 2026-12-03.
 
 ---
 
@@ -198,10 +203,19 @@ Done in M7:
 - Built-in **compliance check** against a device: correct exception codes for bad FC/address/quantity, quantity limits from [MB-AP], broadcast handling, MBAP echoing of Transaction ID and Unit ID, behaviour on bad CRC (must stay silent per [MB-SL]), turnaround timing.
 - Long-running soak test: hours of polling with statistics (success rate, latency min/avg/max/percentiles, error counts by type).
 
+Done in M8:
+- Sequences are JSON only (`schemas/test-sequence.schema.json`, from `mbtb test schema`); YAML is deferred, since it would add the first third-party parser. Example: `sequences/generic-vfd-start-stop.json`, which passes against the emulated drive.
+- Steps: `read`/`write` by profile point name (scaled, typed, enum labels) or by table/address/type/word order; `raw` PDUs; `delayMs`; `repeat` (variable `i`); `set`; `log`. Expectations: value ± tolerance, min/max, raw registers, text, exception code, no reply, reply PDU, `maxMs`. `waitMs` repeats a step until it passes (e.g. a drive reaching speed); `save` keeps a value read for later formulas. Formulas use the emulation formula language. `stopOnFailure` is off by default.
+- Compliance check (reads only unless `--allow-writes`, and then it only writes back the value it read): a plain read; one reply per request; 125-register read (skipped when the map ends sooner); exception 01 for unassigned FC 0x37; 03 for quantity 0 and 126, and 2001 coils; 02 for start + quantity past 65535 and for a given unmapped address; with writes, FC 06/16 echo, FC 16 byte-count mismatch and FC 05 value 0x1234 → 03. Serial framing: silent on a bad CRC/LRC and on a broadcast read. MBAP: transaction ID, protocol ID and Unit ID echoed, and two back-to-back requests both answered. Reply time over N reads against a limit. If the plain read fails, the rest is skipped.
+- Not checked: turnaround and t3.5 timing on the wire (USB adapters blur it), FC 08 sub-function errors, a device answering an address that isn't its own on a shared bus.
+- Soak test: requests sent in turn, by duration, count or until stopped; criteria: success rate (answered normally or with an exception), optional p99 limit, optional "no exceptions". Latency percentiles are exact up to a million replies, then from a reservoir sample. Ctrl+C or Stop still writes the report.
+- Exit code 4 when a test fails, so CI can gate on it.
+
 ### 3.9 Diagnostics dashboard
 - Live counters per link: requests, replies, timeouts, CRC/LRC errors, exceptions by code, retries.
 - Latency histogram and trend; per-register value trends.
 - Plain-language hints for common faults (e.g. "CRC errors at high rate + correct replies at lower baud → check termination/biasing [MB-SL] / [TIA-485]"; "no reply on any ID → check A/B polarity").
+- Done in M8: the Dashboard tab shows the Master tab's link or the Tests tab's run: counters, exceptions by code, histogram, a per-second trend of reply time and errors for the last 5 minutes, sparklines of up to 64 registers read, and hints. Hints wait for 10 requests and cover: total silence (serial: settings/polarity; TCP: Unit ID), link failures, CRC/LRC errors (wiring, or parity when every reply is bad), checksum errors on a network link, broken frames, unexpected frames, timeouts near the timeout or intermittent, each exception code, retries and link drops. The hints are rules on counters; they can't tell noise from a wrong baud rate on their own, so they say what to try.
 
 ### 3.10 Projects & logging
 - A project file holds connections, devices, tag maps, poll groups, simulator setups, device profiles, plant files and test sequences.
@@ -229,12 +243,15 @@ ModbusToolBox.sln
 │  │                             every request) Profile model + JSON Schema, profile runtime
 │  │                             (points, value sources, state machine, quirks), plant runner,
 │  │                             profile learner, record/replay, SunSpec import.
+│  │  └─ Testing/                Test sequences + runner, compliance check, soak test, link
+│  │                             statistics, fault hints, JUnit/HTML reports.
 │  ├─ ModbusToolBox.Project      Project file model, CSV/JSON import/export, PCAPNG writer.
 │  ├─ ModbusToolBox.App          WPF UI (MVVM).
 │  └─ ModbusToolBox.Cli          `mbtb read|write|scan|sim|emulate|monitor|test …`
 ├─ profiles/                     Shipped device profile library (generic meter, VFD, PLC I/O,
 │                                temperature controller, SunSpec inverter, …), embedded in Engine
-├─ schemas/                      JSON Schemas for profiles and plant files
+├─ schemas/                      JSON Schemas for profiles, plant files and test sequences
+├─ sequences/                    Example test sequences
 └─ tests/
    ├─ Protocol.Tests             Examples from [MB-AP] §6 byte for byte; limits; exceptions.
    ├─ Framing.Tests              [MB-SL] CRC/LRC examples; split/joined/noisy byte streams.

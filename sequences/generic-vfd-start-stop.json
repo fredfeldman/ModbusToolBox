@@ -1,0 +1,27 @@
+{
+  "$schema": "../schemas/test-sequence.schema.json",
+  "name": "Generic VFD start/stop",
+  "description": "Waits for the drive to finish initialising, starts it at a set speed, checks frequency, current and limits, then stops it. Runs against the generic-vfd profile emulated with 'mbtb emulate library:generic-vfd', or a real drive with the same map.",
+  "profile": "generic-vfd",
+  "unit": 1,
+  "variables": { "speed": 25 },
+  "steps": [
+    { "name": "Drive leaves Initialising (answers 06 Busy until then)", "read": "StatusWord", "expect": { "value": 0 }, "waitMs": 5000, "everyMs": 250 },
+    { "write": "RampTime", "value": 0.5 },
+    { "write": "SpeedSetpoint", "value": "speed" },
+    { "read": { "table": "holding", "address": 1, "count": 2 }, "expect": { "registers": [250, 5] } },
+    { "name": "Setpoint above 60 Hz is refused", "write": "SpeedSetpoint", "value": 70, "expect": { "exception": 3 } },
+    { "write": "ControlWord", "value": 1, "maxMs": 500 },
+    { "name": "Drive reaches Running", "read": "StatusWord", "expect": { "value": 2 }, "waitMs": 3000 },
+    { "read": "OutputFrequency", "expect": { "value": "speed", "tolerance": 0.05 }, "save": "frequency" },
+    { "read": "MotorCurrent", "expect": { "min": 2, "max": "2 + frequency / 60 * 12 + 0.4" } },
+    { "repeat": 3, "steps": [
+      { "read": "DcBusVoltage", "expect": { "min": 555, "max": 580 }, "maxMs": 500 }
+    ] },
+    { "name": "Input registers are not supported", "read": { "table": "input", "address": 0 }, "expect": { "exception": 1 } },
+    { "name": "Diagnostics echo (FC 08/00)", "raw": "08 0000 A537", "expect": { "pdu": "08 0000 A537" } },
+    { "write": "ControlWord", "value": 2 },
+    { "name": "Drive stops", "read": "StatusWord", "expect": { "value": 0 }, "waitMs": 3000 },
+    { "log": "Ran at {frequency} Hz." }
+  ]
+}

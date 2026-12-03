@@ -44,7 +44,7 @@ internal sealed class ConnectionOptions
         return v is >= 0 and <= 255 ? (byte)v : throw new UsageException($"--unit {v} is outside 0–255.");
     }
 
-    public ModbusMaster CreateMaster(ParseResult r, TextWriter output)
+    public ModbusMaster CreateMaster(ParseResult r, TextWriter output, TimeSpan? timeoutOverride = null)
     {
         var targets = new[] { r.GetValue(Tcp), r.GetValue(Udp), r.GetValue(Serial) }.Count(t => t is not null);
         if (targets != 1)
@@ -78,7 +78,7 @@ internal sealed class ConnectionOptions
 
         var master = new ModbusMaster(transport, framing, new MasterOptions
         {
-            ResponseTimeout = TimeSpan.FromMilliseconds(r.GetValue(Timeout)),
+            ResponseTimeout = timeoutOverride ?? TimeSpan.FromMilliseconds(r.GetValue(Timeout)),
             Retries = Math.Max(0, r.GetValue(Retries)),
             SerialTiming = timing,
         });

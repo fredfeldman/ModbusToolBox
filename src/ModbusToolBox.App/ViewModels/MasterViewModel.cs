@@ -5,6 +5,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ModbusToolBox.Engine;
+using ModbusToolBox.Engine.Testing;
 using ModbusToolBox.Protocol;
 using ModbusToolBox.Protocol.Data;
 using ModbusToolBox.Transport;
@@ -182,6 +183,7 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
 {
     private readonly IUiDispatcher _ui;
     private Poller? _poller;
+    private IDisposable? _statistics;
 
     public MasterViewModel(IUiDispatcher ui)
     {
@@ -208,6 +210,12 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
     public ObservableCollection<PollGroupViewModel> Groups { get; } = [];
     public BoundedLog Traffic { get; } = new(2000);
 
+    /// <summary>Counters for the dashboard; reset on every connect.</summary>
+    public LinkStatistics Statistics { get; } = new();
+
+    /// <summary>What the link is, for the dashboard's hints.</summary>
+    public LinkContext? LinkContext { get; private set; }
+
     /// <summary>The live master while connected (used by the frame tools to send raw PDUs).</summary>
     public ModbusMaster? Master => _poller?.Master;
 
@@ -217,19 +225,17 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
         if (IsConnected) return;
         try
         {
-            IModbusTransport transport = Link.Kind switch
-            {
-                LinkKind.Tcp => new TcpTransport(Link.Host, Link.Port, TimeSpan.FromSeconds(3)),
-                LinkKind.Udp => new UdpTransport(Link.Host, Link.Port),
-                _ => new SerialTransport(Link.ToSerialSettings()),
-            };
+            var transport = Link.CreateTransport();
             await transport.OpenAsync();
             var master = new ModbusMaster(transport, Link.Framing, new MasterOptions
             {
                 ResponseTimeout = TimeSpan.FromMilliseconds(Math.Max(10, TimeoutMs)),
                 Retries = Math.Max(0, Retries),
-                SerialTiming = Link.IsSerial ? Framing.SerialTiming.ForBaudRate(Link.BaudRate, Link.ToSerialSettings().BitsPerCharacter) : null,
+                SerialTiming = Link.Timing,
             });
+            Statistics.Reset();
+            _statistics = Statistics.Attach(master);
+            LinkContext = Engine.Testing.LinkContext.For(master);
             long? origin = null;
             master.Traffic += e => _ui.Post(() =>
             {
@@ -257,6 +263,8 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
         if (_poller is { } p)
         {
             _poller = null;
+            _statistics?.Dispose();
+            _statistics = null;
             await p.StopAsync();
             await p.Master.DisposeAsync();
         }

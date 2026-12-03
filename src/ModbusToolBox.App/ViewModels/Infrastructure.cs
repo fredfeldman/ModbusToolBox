@@ -141,5 +141,17 @@ public sealed partial class LinkSettingsViewModel : ObservableObject
         new(PortName ?? throw new InvalidOperationException("Choose a serial port."), BaudRate, Parity, DataBits,
             StopBits == 2 ? System.IO.Ports.StopBits.Two : System.IO.Ports.StopBits.One);
 
+    /// <summary>A transport for these settings (not yet open).</summary>
+    public IModbusTransport CreateTransport() => Kind switch
+    {
+        LinkKind.Tcp => new TcpTransport(Host, Port, TimeSpan.FromSeconds(3)),
+        LinkKind.Udp => new UdpTransport(Host, Port),
+        _ => new SerialTransport(ToSerialSettings()),
+    };
+
+    /// <summary>[MB-SL] character timing for the serial settings; null on network links.</summary>
+    public SerialTiming? Timing => IsSerial ? SerialTiming.ForBaudRate(BaudRate, new SerialSettings(PortName ?? "", BaudRate, Parity, DataBits,
+        StopBits == 2 ? System.IO.Ports.StopBits.Two : System.IO.Ports.StopBits.One).BitsPerCharacter) : null;
+
     public string Describe() => IsSerial ? $"{PortName} {BaudRate} {DataBits}{Parity.ToString()[0]}{StopBits}, {Framing}" : $"{Kind} {Host}:{Port}, {Framing}";
 }

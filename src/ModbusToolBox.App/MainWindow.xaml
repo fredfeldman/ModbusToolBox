@@ -23,6 +23,12 @@
         <TabItem Header="  Monitor  ">
             <views:MonitorView DataContext="{Binding Monitor}" />
         </TabItem>
+        <TabItem Header="  Tests  ">
+            <views:TestsView DataContext="{Binding Tests}" />
+        </TabItem>
+        <TabItem Header="  Dashboard  ">
+            <views:DashboardView DataContext="{Binding Dashboard}" />
+        </TabItem>
         <TabItem Header="  Frame tools  ">
             <views:FrameToolsView DataContext="{Binding FrameTools}" />
         </TabItem>

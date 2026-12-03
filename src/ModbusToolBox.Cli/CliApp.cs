@@ -13,6 +13,8 @@ public static class ExitCodes
     public const int ExceptionResponse = 1;
     public const int NoValidReply = 2;
     public const int Usage = 3;
+    /// <summary>A test sequence, compliance check or soak test ran and something failed.</summary>
+    public const int TestsFailed = 4;
 }
 
 /// <summary>The <c>mbtb</c> command line. Output goes to the given writer so tests can capture it.</summary>
@@ -43,6 +45,7 @@ public static class CliApp
         root.Add(DiscoveryCommand.BuildDetect(output));
         root.Add(DiscoveryCommand.BuildSweep(output));
         root.Add(DiscoveryCommand.BuildProbe(output));
+        root.Add(TestCommand.Build(output));
         return root;
     }
 

@@ -1,0 +1,132 @@
+<UserControl x:Class="ModbusToolBox.App.Views.TestsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:ModbusToolBox.App.Views">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="Visible" />
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="5" />
+            <RowDefinition Height="150" />
+        </Grid.RowDefinitions>
+
+        <Border Style="{StaticResource Panel}">
+            <StackPanel>
+                <StackPanel IsEnabled="{Binding IsIdle}">
+                    <views:LinkSettingsView DataContext="{Binding Link}" />
+                    <WrapPanel Margin="0,4,0,0">
+                        <Label Content="Unit" />
+                        <TextBox Text="{Binding Unit, UpdateSourceTrigger=PropertyChanged}" Width="50" ToolTip="Slave address / Unit ID. For a sequence, empty = the sequence's own unit." />
+                        <Label Content="Timeout ms" />
+                        <TextBox Text="{Binding TimeoutMs}" Width="60" />
+                        <Label Content="Retries" />
+                        <TextBox Text="{Binding Retries}" Width="40" />
+                        <Separator Width="16" Visibility="Hidden" />
+                        <RadioButton Content="Compliance check" IsChecked="{Binding IsCompliance}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                        <RadioButton Content="Test sequence" IsChecked="{Binding IsSequence}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                        <RadioButton Content="Soak test" IsChecked="{Binding IsSoak}" VerticalAlignment="Center" />
+                    </WrapPanel>
+
+                    <!-- Compliance -->
+                    <WrapPanel Margin="0,6,0,0" Visibility="{Binding IsCompliance, Converter={StaticResource Visible}}">
+                        <Label Content="Known-good address" />
+                        <TextBox Text="{Binding Address}" Width="60" ToolTip="An address the device answers; reads start here" />
+                        <CheckBox Content="is an input register (FC 04)" IsChecked="{Binding UseInputRegisters}" VerticalAlignment="Center" Margin="4,0,12,0" />
+                        <Label Content="Unmapped address" />
+                        <TextBox Text="{Binding UnmappedAddress, UpdateSourceTrigger=PropertyChanged}" Width="60" ToolTip="An address outside the map, to check exception 02 (optional)" />
+                        <Label Content="Timing reads" />
+                        <TextBox Text="{Binding Samples}" Width="40" />
+                        <Label Content="Max reply ms" />
+                        <TextBox Text="{Binding MaxReplyMs, UpdateSourceTrigger=PropertyChanged}" Width="50" ToolTip="Empty = the timeout" />
+                        <CheckBox Content="Allow writes (writes back the value it read)" IsChecked="{Binding AllowWrites}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,2,0,0" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Visibility="{Binding IsCompliance, Converter={StaticResource Visible}}"
+                               Text="Checks exception codes for a bad function, address and quantity, the [MB-AP] quantity limits, one reply per request, silence on bad CRC/LRC and broadcast reads (serial), MBAP echo (TCP) and reply time." />
+
+                    <!-- Sequence -->
+                    <StackPanel Margin="0,6,0,0" Visibility="{Binding IsSequence, Converter={StaticResource Visible}}">
+                        <WrapPanel>
+                            <Label Content="Sequence file" />
+                            <TextBox Text="{Binding SequencePath, UpdateSourceTrigger=LostFocus}" Width="460" />
+                            <Button Content="Browse…" Click="BrowseSequence" />
+                        </WrapPanel>
+                        <TextBlock Text="{Binding SequenceInfo}" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+
+                    <!-- Soak -->
+                    <StackPanel Margin="0,6,0,0" Visibility="{Binding IsSoak, Converter={StaticResource Visible}}">
+                        <WrapPanel>
+                            <Label Content="Reads" />
+                            <TextBox Text="{Binding SoakReads, UpdateSourceTrigger=PropertyChanged}" Width="220" ToolTip="table:address[:count], several separated by ';' — e.g. holding:0:10; input:0:4" />
+                            <Label Content="Duration" />
+                            <TextBox Text="{Binding SoakDuration, UpdateSourceTrigger=PropertyChanged}" Width="60" ToolTip="e.g. 90s, 15m, 8h, 1h30m; empty = until Stop" />
+                            <Label Content="or count" />
+                            <TextBox Text="{Binding SoakCount, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                            <Label Content="Interval ms" />
+                            <TextBox Text="{Binding SoakIntervalMs}" Width="50" />
+                            <Label Content="Pass at ≥ %" />
+                            <TextBox Text="{Binding MinSuccessPercent}" Width="50" />
+                            <Label Content="Max p99 ms" />
+                            <TextBox Text="{Binding MaxP99Ms, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                            <CheckBox Content="Fail on exceptions" IsChecked="{Binding FailOnExceptions}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </WrapPanel>
+                        <TextBlock Text="{Binding SoakProgress}" FontFamily="{StaticResource Mono}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                </StackPanel>
+
+                <WrapPanel Margin="0,6,0,0">
+                    <Button Content="Run" Command="{Binding RunCommand}" IsEnabled="{Binding IsIdle}" FontWeight="SemiBold" />
+                    <Button Content="Stop" Command="{Binding StopCommand}" IsEnabled="{Binding IsRunning}" />
+                    <Button Content="Save report…" Click="SaveReport" IsEnabled="{Binding HasReport}" ToolTip="JUnit XML for CI, or HTML" />
+                    <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap" MaxWidth="900" />
+                </WrapPanel>
+                <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" Margin="0,4,0,0" />
+            </StackPanel>
+        </Border>
+
+        <DataGrid Grid.Row="1" ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedResult}" IsReadOnly="True" Margin="0,4,0,0">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Result" Binding="{Binding Status}" Width="55" FontWeight="SemiBold" />
+                <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="85" />
+                <DataGridTextColumn Header="Test" Binding="{Binding Name}" Width="330" />
+                <DataGridTextColumn Header="What happened" Binding="{Binding Message}" Width="*" />
+                <DataGridTextColumn Header="Spec" Binding="{Binding Spec}" Width="110" />
+                <DataGridTextColumn Header="Time" Binding="{Binding Time}" Width="60" />
+            </DataGrid.Columns>
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsProblem}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsSkipped}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowStyle>
+        </DataGrid>
+
+        <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Frames of the selected result" Style="{StaticResource SectionTitle}" Margin="0,2,0,2" />
+                <TextBox Text="{Binding SelectedResult.Details, Mode=OneWay}" Style="{StaticResource MonoBox}" IsReadOnly="True"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+            </DockPanel>
+            <DockPanel Grid.Column="2">
+                <TextBlock DockPanel.Dock="Top" Text="Notes, statistics and hints" Style="{StaticResource SectionTitle}" Margin="0,2,0,2" />
+                <ListBox ItemsSource="{Binding Notes}" Style="{StaticResource LogList}" />
+            </DockPanel>
+        </Grid>
+    </Grid>
+</UserControl>

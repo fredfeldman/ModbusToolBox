@@ -107,6 +107,9 @@ public sealed class ModbusMaster(IModbusTransport transport, FramingMode framing
     /// <summary>Raised for every chunk sent or received.</summary>
     public event Action<TrafficEntry>? Traffic;
 
+    /// <summary>Raised after every <see cref="ExecuteAsync"/>, with the final result (statistics, dashboards).</summary>
+    public event Action<ModbusTransaction>? Completed;
+
     public async Task<ModbusTransaction> ExecuteAsync(byte unitId, ModbusRequest request, CancellationToken ct = default)
     {
         var pdu = request.ToPdu();
@@ -126,7 +129,9 @@ public sealed class ModbusMaster(IModbusTransport transport, FramingMode framing
                 if (last.Outcome is TransactionOutcome.Success or TransactionOutcome.ExceptionResponse or TransactionOutcome.NoResponseExpected)
                     break;
             }
-            return last! with { OtherEvents = others };
+            var done = last! with { OtherEvents = others };
+            Completed?.Invoke(done);
+            return done;
         }
         finally
         {

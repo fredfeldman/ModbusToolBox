@@ -279,6 +279,8 @@ public sealed class MainViewModel : IAsyncDisposable, System.ComponentModel.INot
         Discovery = new DiscoveryViewModel(ui);
         Emulation = new EmulationViewModel(ui);
         ProfileEditor = new ProfileEditorViewModel();
+        Tests = new TestsViewModel(ui);
+        Dashboard = new DashboardViewModel(ui, Master, Tests);
         ProfileEditor.EmulateRequested += path =>
         {
             Emulation.UsePlant = false;
@@ -304,6 +306,8 @@ public sealed class MainViewModel : IAsyncDisposable, System.ComponentModel.INot
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
     public EmulationViewModel Emulation { get; }
+    public TestsViewModel Tests { get; }
+    public DashboardViewModel Dashboard { get; }
     public ProfileEditorViewModel ProfileEditor { get; }
 
     public MasterViewModel Master { get; }
@@ -320,5 +324,7 @@ public sealed class MainViewModel : IAsyncDisposable, System.ComponentModel.INot
         await Monitor.DisposeAsync();
         await Simulator.DisposeAsync();
         await Emulation.DisposeAsync();
+        Dashboard.Dispose();
+        await Tests.DisposeAsync();
     }
 }
