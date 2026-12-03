@@ -228,6 +228,7 @@ public sealed partial class EmulationViewModel : ObservableObject, IAsyncDisposa
                 Security = new PlantSecurity
                 {
                     Certificate = Link.CertificatePath.Trim().Length > 0 ? Link.CertificatePath.Trim() : throw new FormatException("TLS needs a server certificate (.pfx or .pem)."),
+                    Key = Link.KeyFile(),
                     Password = Link.CertificatePassword.Length > 0 ? Link.CertificatePassword : null,
                     ClientCa = Link.CaPath.Trim().Length > 0 ? Link.CaPath.Trim() : null,
                     RequireClientCertificate = Link.RequireClientCertificate,

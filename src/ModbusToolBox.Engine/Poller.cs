@@ -130,10 +130,17 @@ public sealed class Poller(ModbusMaster master) : IAsyncDisposable
     {
         if (_cts is null) return;
         await _cts.CancelAsync().ConfigureAwait(false);
-        try { if (_loop is not null) await _loop.ConfigureAwait(false); } catch (OperationCanceledException) { }
-        _cts.Dispose();
-        _cts = null;
-        _loop = null;
+        try
+        {
+            if (_loop is not null) await _loop.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            _cts.Dispose();
+            _cts = null;
+            _loop = null;
+        }
     }
 
     /// <summary>Polls one group now, outside the schedule (also updates its statistics if it's in the list).</summary>
@@ -151,8 +158,21 @@ public sealed class Poller(ModbusMaster master) : IAsyncDisposable
             else stats = new PollStatistics().Add(t);
         }
         var result = new PollResult(group, t, stats);
-        Polled?.Invoke(result);
+        RaisePolled(result);
         return result;
+    }
+
+    /// <summary>Raised when a <see cref="Polled"/> handler throws; polling carries on.</summary>
+    public event Action<Exception>? HandlerFailed;
+
+    private void RaisePolled(PollResult result)
+    {
+        if (Polled is null) return;
+        foreach (var handler in Polled.GetInvocationList().Cast<Action<PollResult>>())
+        {
+            try { handler(result); }
+            catch (Exception ex) { HandlerFailed?.Invoke(ex); }
+        }
     }
 
     private async Task LoopAsync(CancellationToken ct)

@@ -106,6 +106,8 @@ public sealed partial class LinkSettingsViewModel : ObservableObject
 
     // [MB-SEC] TLS: our certificate, the CA we trust for the other side, and (server) role rules.
     [ObservableProperty] private string _certificatePath = "";
+    /// <summary>PEM private key for a PEM certificate; empty = in the certificate file, or a .key file next to it.</summary>
+    [ObservableProperty] private string _keyPath = "";
     [ObservableProperty] private string _certificatePassword = "";
     [ObservableProperty] private string _caPath = "";
     [ObservableProperty] private bool _allowUntrusted;
@@ -179,7 +181,7 @@ public sealed partial class LinkSettingsViewModel : ObservableObject
     /// <summary>TLS client options from the certificate fields. Throws when a file can't be read.</summary>
     public TlsClientOptions CreateTlsClientOptions() => new()
     {
-        ClientCertificate = CertificatePath.Trim().Length > 0 ? ModbusSecurity.LoadCertificate(CertificatePath.Trim(), Password()) : null,
+        ClientCertificate = CertificatePath.Trim().Length > 0 ? LoadOwnCertificate() : null,
         TrustedRoots = CaPath.Trim().Length > 0 ? ModbusSecurity.LoadAuthorities(CaPath.Trim()) : null,
         AllowUntrusted = AllowUntrusted,
     };
@@ -188,7 +190,7 @@ public sealed partial class LinkSettingsViewModel : ObservableObject
     public TlsServerOptions CreateTlsServerOptions() => new()
     {
         Certificate = CertificatePath.Trim().Length > 0
-            ? ModbusSecurity.LoadCertificate(CertificatePath.Trim(), Password())
+            ? LoadOwnCertificate()
             : throw new FormatException("TLS needs a server certificate (.pfx or .pem). 'mbtb cert make' makes test ones."),
         TrustedClientRoots = CaPath.Trim().Length > 0 ? ModbusSecurity.LoadAuthorities(CaPath.Trim()) : null,
         RequireClientCertificate = RequireClientCertificate,
@@ -198,6 +200,22 @@ public sealed partial class LinkSettingsViewModel : ObservableObject
     public RoleAuthorization? CreateRoles() => Roles.Trim().Length > 0 ? RoleAuthorization.Parse(Roles) : null;
 
     private string? Password() => CertificatePassword.Length > 0 ? CertificatePassword : null;
+
+    private System.Security.Cryptography.X509Certificates.X509Certificate2 LoadOwnCertificate() =>
+        ModbusSecurity.LoadCertificate(CertificatePath.Trim(), Password(), KeyFile());
+
+    /// <summary>
+    /// The PEM key file: the Key field, or else 'name.key' beside a PEM certificate (as 'mbtb cert make' writes them)
+    /// when the certificate file itself holds no key. Null for .pfx/.p12.
+    /// </summary>
+    public string? KeyFile()
+    {
+        if (KeyPath.Trim() is { Length: > 0 } key) return key;
+        var cert = CertificatePath.Trim();
+        if (System.IO.Path.GetExtension(cert).ToLowerInvariant() is ".pfx" or ".p12") return null;
+        var beside = System.IO.Path.ChangeExtension(cert, ".key");
+        return System.IO.File.Exists(beside) && System.IO.File.Exists(cert) && !System.IO.File.ReadAllText(cert).Contains("PRIVATE KEY-----") ? beside : null;
+    }
 
     public string Describe() => IsSerial ? $"{PortName} {BaudRate} {DataBits}{Parity.ToString()[0]}{StopBits}, {Framing}" : $"{Kind} {Host}:{Port}, {Framing}";
 }

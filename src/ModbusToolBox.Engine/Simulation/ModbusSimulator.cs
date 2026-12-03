@@ -428,7 +428,16 @@ public sealed class ModbusSimulator
         }
     }
 
-    private void Raise(SimulatorActivity a) => Activity?.Invoke(a);
+    /// <summary>Tells each <see cref="Activity"/> handler; one that throws (a log or view) doesn't stop the reply.</summary>
+    private void Raise(SimulatorActivity a)
+    {
+        if (Activity is null) return;
+        foreach (var handler in Activity.GetInvocationList().Cast<Action<SimulatorActivity>>())
+        {
+            try { handler(a); }
+            catch (Exception) { /* a broken listener mustn't take the device down */ }
+        }
+    }
 
     private int? IdleDisconnectSeconds()
     {
@@ -598,9 +607,21 @@ public sealed class ModbusSimulator
                     }
                 }
                 Raise(new SimulatorActivity(ActivityKind.Connected, MonotonicClock.NowUs, conn.Description) { Note = conn.Session?.ToString() });
-                await RunAsync(conn, framing, null, cts.Token).ConfigureAwait(false);
-                await conn.DisposeAsync().ConfigureAwait(false);
-                Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, conn.Description));
+                string? why = null;
+                try
+                {
+                    await RunAsync(conn, framing, null, cts.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!cts.IsCancellationRequested)
+                {
+                    // A bug or a failing profile rule: drop this connection, say why, keep serving the others.
+                    why = $"Connection closed after an internal error: {ex.GetType().Name}: {ex.Message}";
+                }
+                finally
+                {
+                    await conn.DisposeAsync().ConfigureAwait(false);
+                }
+                Raise(new SimulatorActivity(ActivityKind.Disconnected, MonotonicClock.NowUs, conn.Description) { Note = why });
             }
             finally
             {
@@ -687,7 +708,22 @@ public sealed class ModbusSimulator
                         continue;
                     }
                     if (ev is not FrameReceived { Frame: var frame }) continue;
-                    var plan = Handle(frame, framing, peer, canClose: false);
+                    ReplyPlan plan;
+                    try
+                    {
+                        plan = Handle(frame, framing, peer, canClose: false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // One bad request mustn't stop the endpoint for everyone.
+                        Raise(new SimulatorActivity(ActivityKind.Request, now, peer)
+                        {
+                            UnitId = frame.UnitId,
+                            RequestAdu = frame.Raw,
+                            Note = $"Internal error, no reply: {ex.GetType().Name}: {ex.Message}",
+                        });
+                        continue;
+                    }
                     try
                     {
                         foreach (var (delay, data) in plan.Steps)

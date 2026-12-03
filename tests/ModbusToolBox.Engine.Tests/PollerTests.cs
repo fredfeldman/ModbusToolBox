@@ -62,4 +62,23 @@ public class PollerTests
         poller.SetGroups([group with { Count = 2 }]);
         Assert.Equal(3, poller.StatisticsFor(group.Id).Polls);
     }
+
+    [Fact]
+    public async Task A_throwing_handler_doesnt_stop_polling()
+    {
+        await using var rig = await SimulatorIntegrationTests.Start(Link.Tcp, FramingMode.Tcp);
+        await using var poller = new Poller(rig.Master);
+        var good = 0;
+        var failures = 0;
+        poller.Polled += _ => throw new InvalidOperationException("broken view");
+        poller.Polled += _ => Interlocked.Increment(ref good);
+        poller.HandlerFailed += _ => Interlocked.Increment(ref failures);
+        poller.SetGroups([new PollGroup { Count = 1, Interval = TimeSpan.FromMilliseconds(30) }]);
+        poller.Start();
+        await Task.Delay(300);
+        Assert.True(poller.IsRunning);
+        await poller.StopAsync();
+        Assert.True(good >= 3, $"{good} polls reached the second handler");
+        Assert.True(failures >= 3);
+    }
 }

@@ -86,28 +86,37 @@ internal static class CertCommand
                 throw new UsageException("With --ca, give --server and/or --client to issue.");
 
             var written = new List<string>();
-            void Check(string path)
+            string[] Files(string baseName) => [.. new[] { ".pfx", ".pem", ".key" }.Select(e => Path.Combine(dir, baseName + e))];
+            void Save(X509Certificate2 cert, string baseName)
             {
-                if (File.Exists(path) && !r.GetValue(force)) throw new UsageException($"{path} exists; use --force to overwrite.");
+                var f = Files(baseName); // .pfx, .pem, .key
+                TestCertificates.SavePfx(cert, f[0], pw);
+                TestCertificates.SavePem(cert, f[1], f[2], pw); // the key is encrypted with --password too
+                written.AddRange(f);
             }
-            void Save(X509Certificate2 cert, string baseName, bool withKey = true)
+
+            // Parse everything and check every output file before writing any, so a refusal leaves the folder as it was.
+            var serverSpecs = servers.Select(spec =>
             {
-                var pfx = Path.Combine(dir, baseName + ".pfx");
-                var pem = Path.Combine(dir, baseName + ".pem");
-                var key = Path.Combine(dir, baseName + ".key");
-                foreach (var p in withKey ? new[] { pfx, pem, key } : [pem]) Check(p);
-                if (withKey)
-                {
-                    TestCertificates.SavePfx(cert, pfx, pw);
-                    TestCertificates.SavePem(cert, pem, key);
-                    written.AddRange([pfx, pem, key]);
-                }
-                else
-                {
-                    TestCertificates.SavePem(cert, pem);
-                    written.Add(pem);
-                }
-            }
+                var names = spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (names.Length == 0) throw new UsageException("--server needs at least one name.");
+                return (Names: names, File: servers.Length == 1 ? "server" : $"server-{FileSafe(names[0])}");
+            }).ToList();
+            var clientSpecs = clients.Select(spec =>
+            {
+                var colon = spec.IndexOf(':');
+                var name = (colon < 0 ? spec : spec[..colon]).Trim();
+                var role = colon < 0 ? null : spec[(colon + 1)..].Trim();
+                if (name.Length == 0) throw new UsageException($"--client '{spec}' needs a name.");
+                if (role is { Length: 0 }) role = null;
+                return (Name: name, Role: role, File: $"client-{FileSafe(name)}");
+            }).ToList();
+            var outputs = (r.GetValue(ca) is null ? ["ca"] : Array.Empty<string>())
+                .Concat(serverSpecs.Select(s => s.File)).Concat(clientSpecs.Select(c => c.File)).ToList();
+            if (outputs.GroupBy(f => f, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } dup)
+                throw new UsageException($"Two certificates would both be saved as {dup.Key}.*; give them different names.");
+            if (!r.GetValue(force) && outputs.SelectMany(Files).FirstOrDefault(File.Exists) is { } existing)
+                throw new UsageException($"{existing} exists; use --force to overwrite.");
 
             X509Certificate2 authority;
             if (r.GetValue(ca) is { } caPath)
@@ -126,26 +135,16 @@ internal static class CertCommand
                 Save(authority, "ca"); // ca.pfx keeps the key to issue more later; give ca.pem to the other side
             }
 
-            foreach (var spec in servers)
-            {
-                var names = spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (names.Length == 0) throw new UsageException("--server needs at least one name.");
-                Save(TestCertificates.CreateServer(authority, names, lifetime), servers.Length == 1 ? "server" : $"server-{FileSafe(names[0])}");
-            }
-            foreach (var spec in clients)
-            {
-                var colon = spec.IndexOf(':');
-                var name = (colon < 0 ? spec : spec[..colon]).Trim();
-                var role = colon < 0 ? null : spec[(colon + 1)..].Trim();
-                if (name.Length == 0) throw new UsageException($"--client '{spec}' needs a name.");
-                if (role is { Length: 0 }) role = null;
-                Save(TestCertificates.CreateClient(authority, name, role, lifetime), $"client-{FileSafe(name)}");
-            }
+            foreach (var s in serverSpecs) Save(TestCertificates.CreateServer(authority, s.Names, lifetime), s.File);
+            foreach (var c in clientSpecs) Save(TestCertificates.CreateClient(authority, c.Name, c.Role, lifetime), c.File);
 
+            var pwArg = pw is null ? "" : " --cert-password ...";
             output.WriteLine($"CA: {authority.Subject} ({authority.Thumbprint})");
             foreach (var f in written) output.WriteLine($"  wrote {f}");
-            output.WriteLine("Server: mbtb simulate --tls 802 --cert server.pfx --ca ca.pem [--role operator=read ...]");
-            output.WriteLine("Client: mbtb read --tls host --cert client-NAME.pfx --ca ca.pem");
+            if (pw is not null) output.WriteLine("The .pfx files and the .key files are protected with --password.");
+            else output.WriteLine("No --password: the .pfx and .key files are unprotected; keep ca.pfx and ca.key private.");
+            output.WriteLine($"Server: mbtb simulate --tls 802 --cert server.pfx{pwArg} --ca ca.pem [--role operator=read ...]");
+            output.WriteLine($"Client: mbtb read --tls host --cert client-NAME.pfx{pwArg} --ca ca.pem");
             output.WriteLine("These are test certificates: keep ca.pfx private, and don't trust this CA on production systems.");
             return Task.FromResult(ExitCodes.Ok);
         }));

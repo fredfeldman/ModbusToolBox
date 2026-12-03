@@ -392,8 +392,11 @@ public static class TestCertificates
         File.WriteAllBytes(path, cert.Export(X509ContentType.Pkcs12, password));
     }
 
-    /// <summary>Writes the certificate as PEM, and its key (unencrypted PKCS#8) to <paramref name="keyPath"/> when given.</summary>
-    public static void SavePem(X509Certificate2 cert, string path, string? keyPath = null)
+    /// <summary>
+    /// Writes the certificate as PEM, and its key as PKCS#8 to <paramref name="keyPath"/> when given:
+    /// encrypted with <paramref name="password"/> (AES-256) when there is one, otherwise unencrypted.
+    /// </summary>
+    public static void SavePem(X509Certificate2 cert, string path, string? keyPath = null, string? password = null)
     {
         CreateDirectory(path);
         File.WriteAllText(path, cert.ExportCertificatePem() + "\n");
@@ -401,7 +404,10 @@ public static class TestCertificates
         using var key = cert.GetECDsaPrivateKey() as AsymmetricAlgorithm ?? cert.GetRSAPrivateKey()
             ?? throw new CryptographicException("The certificate has no exportable private key.");
         CreateDirectory(keyPath);
-        File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem() + "\n");
+        var pem = string.IsNullOrEmpty(password)
+            ? key.ExportPkcs8PrivateKeyPem()
+            : key.ExportEncryptedPkcs8PrivateKeyPem(password, new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 100_000));
+        File.WriteAllText(keyPath, pem + "\n");
     }
 
     private static void CreateDirectory(string path)

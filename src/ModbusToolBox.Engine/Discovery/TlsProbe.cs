@@ -37,6 +37,25 @@ public static class TlsProbe
     public static async Task<TlsProbeResult> ProbeAsync(string host, int port, X509Certificate2? clientCertificate = null,
         bool tryRead = true, byte unit = 1, TimeSpan? timeout = null, CancellationToken ct = default)
     {
+        // Whatever the OS allows, so old servers are reported, not refused. On Windows that set doesn't include TLS 1.3
+        // for clients, which also keeps the client-certificate request visible (TLS 1.3 asks for it differently).
+        var result = await ProbeOnceAsync(host, port, clientCertificate, tryRead, unit, timeout, SslProtocols.None, ct).ConfigureAwait(false);
+        if (result.Handshake || !result.Detail.Contains("ProtocolVersion", StringComparison.Ordinal)) return result;
+        // The server only speaks TLS 1.3: try again offering it.
+        var tls13 = await ProbeOnceAsync(host, port, clientCertificate, tryRead, unit, timeout, SslProtocols.Tls13, ct).ConfigureAwait(false);
+        return tls13.Handshake ? tls13 : result with { Detail = result.Detail + $" Offering TLS 1.3 failed too: {tls13.Detail}" };
+    }
+
+    /// <summary>"Authentication failed, see inner exception" says nothing; the innermost message does.</summary>
+    private static Exception Innermost(Exception ex)
+    {
+        while (ex.InnerException is { } inner) ex = inner;
+        return ex;
+    }
+
+    private static async Task<TlsProbeResult> ProbeOnceAsync(string host, int port, X509Certificate2? clientCertificate,
+        bool tryRead, byte unit, TimeSpan? timeout, SslProtocols protocols, CancellationToken ct)
+    {
         var limit = timeout ?? TimeSpan.FromSeconds(3);
         using var client = new TcpClient { NoDelay = true };
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -58,7 +77,7 @@ public static class TlsProbe
         var options = new SslClientAuthenticationOptions
         {
             TargetHost = System.Net.IPAddress.TryParse(host, out _) ? "" : host,
-            EnabledSslProtocols = SslProtocols.None, // whatever the OS allows, so old servers are reported, not refused
+            EnabledSslProtocols = protocols,
             CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             ClientCertificates = own is null ? null : [own],
             LocalCertificateSelectionCallback = (_, _, _, remote, _) =>
@@ -86,7 +105,8 @@ public static class TlsProbe
         }
         catch (Exception ex) when (ex is AuthenticationException or IOException || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            var why = ex is OperationCanceledException ? "no TLS handshake in time" : ex.Message.TrimEnd('.');
+            var why = ex is OperationCanceledException ? "no TLS handshake in time"
+                : (ex.Message.Contains("see inner exception", StringComparison.OrdinalIgnoreCase) ? Innermost(ex).Message : ex.Message).TrimEnd('.');
             return new TlsProbeResult
             {
                 ServerCertificate = serverCert,
@@ -143,7 +163,7 @@ public static class TlsProbe
         {
             Detail = $"Modbus/TCP Security [MB-SEC]: {result.Protocol}{old} {result.CipherSuite}; {cert}" +
                      (trust is null ? "" : $" ({trust})") +
-                     $"; client certificate {(requested ? "requested" : "not requested")}.{answer}",
+                     $"; client certificate {(requested ? "requested" : protocols == SslProtocols.Tls13 ? "request can't be seen over TLS 1.3" : "not requested")}.{answer}",
         };
     }
 }

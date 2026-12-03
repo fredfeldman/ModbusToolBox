@@ -28,7 +28,17 @@ public partial class MainWindow : Window
         // Stop polling and close ports/listeners before the window goes away.
         e.Cancel = true;
         _closing = true;
-        await _vm.DisposeAsync();
-        Close();
+        try
+        {
+            await _vm.DisposeAsync();
+        }
+        catch (Exception)
+        {
+            // A port or listener that fails while closing mustn't keep the window open or crash the app.
+        }
+        finally
+        {
+            Close();
+        }
     }
 }

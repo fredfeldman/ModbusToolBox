@@ -75,10 +75,23 @@ public sealed class TlsCliTests(CertFolder certs) : IClassFixture<CertFolder>
         Assert.Contains("Names:       localhost, 127.0.0.1", shown);
         Assert.Contains("private key included", shown);
 
+        // --password protects the PEM keys too, not just the .pfx files.
+        Assert.Contains("BEGIN ENCRYPTED PRIVATE KEY", File.ReadAllText(certs["ca.key"]));
+        Assert.Contains("BEGIN ENCRYPTED PRIVATE KEY", File.ReadAllText(certs["client-eng.key"]));
+        Assert.Equal("viewer", ModbusSecurity.GetRole(ModbusSecurity.LoadCertificate(certs["client-hmi.pem"], "pw", certs["client-hmi.key"])));
+
         // Refuses to overwrite; issues more from the saved CA.
         (exit, var again) = await Run("cert", "make", "-o", certs.Dir, "--password", "pw");
         Assert.Equal(ExitCodes.Usage, exit);
         Assert.Contains("--force", again);
+
+        // Every output is checked before anything is written: a clash on the second certificate leaves no new files.
+        var before = Directory.GetFiles(certs.Dir).Length;
+        (exit, again) = await Run("cert", "make", "-o", certs.Dir, "--ca", certs["ca.pfx"], "--password", "pw", "--client", "new-one:viewer", "--client", "hmi:viewer");
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Contains("client-hmi", again);
+        Assert.Equal(before, Directory.GetFiles(certs.Dir).Length);
+        Assert.False(File.Exists(certs["client-new-one.pfx"]));
         (exit, _) = await Run("cert", "make", "-o", certs.Dir, "--ca", certs["ca.pfx"], "--password", "pw", "--client", "ops:operator");
         Assert.Equal(ExitCodes.Ok, exit);
         Assert.Equal("operator", ModbusSecurity.GetRole(ModbusSecurity.LoadCertificate(certs["client-ops.pfx"], "pw")));
@@ -91,7 +104,7 @@ public sealed class TlsCliTests(CertFolder certs) : IClassFixture<CertFolder>
         var simOut = new SyncWriter();
         using var stop = new CancellationTokenSource();
         var sim = CliApp.RunAsync(["simulate", "--tls", $"127.0.0.1:{port}", "--cert", certs["server.pem"], "--key", certs["server.key"],
-            "--ca", certs["ca.pem"], "--role", "viewer=read", "--role", "engineer=*"], simOut, stop.Token);
+            "--cert-password", "pw", "--ca", certs["ca.pem"], "--role", "viewer=read", "--role", "engineer=*"], simOut, stop.Token);
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (!simOut.ToString().Contains("Listening") && DateTime.UtcNow < deadline) await Task.Delay(20);
         Assert.Contains("Listening: TLS 127.0.0.1", simOut.ToString());
@@ -111,6 +124,7 @@ public sealed class TlsCliTests(CertFolder certs) : IClassFixture<CertFolder>
         (exit, output) = await Run("read", "--tls", target, "--ca", certs["ca.pem"], "-a", "4");
         Assert.Equal(ExitCodes.NoValidReply, exit);
         Assert.Contains("requires a client certificate", output);
+        Assert.Contains("Note: no --cert given", output); // in the command's output, not on the process's stderr
 
         (exit, output) = await Run("cert", "check", target, "--cert", certs["client-hmi.pfx"], "--cert-password", "pw");
         Assert.True(exit == ExitCodes.Ok, output);
@@ -150,6 +164,55 @@ public sealed class TlsCliTests(CertFolder certs) : IClassFixture<CertFolder>
         var closed = await TlsProbe.ProbeAsync("127.0.0.1", FreePort(), timeout: TimeSpan.FromMilliseconds(500));
         Assert.False(closed.Handshake);
         Assert.StartsWith("No connection", closed.Detail);
+    }
+
+    [Theory]
+    [InlineData(System.Security.Authentication.SslProtocols.Tls12)]
+    [InlineData(System.Security.Authentication.SslProtocols.Tls13)]
+    public async Task Tls_probe_doesnt_report_a_client_certificate_request_that_wasnt_made(System.Security.Authentication.SslProtocols protocol)
+    {
+        // A plain TLS server that never asks for a client certificate.
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serverCert = ModbusSecurity.LoadCertificate(certs["server.pfx"], "pw");
+        var server = Task.Run(async () =>
+        {
+            while (true)
+            {
+                TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(); }
+                catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { return; }
+                using var _ = client;
+                await using var ssl = new System.Net.Security.SslStream(client.GetStream());
+                try
+                {
+                    await ssl.AuthenticateAsServerAsync(new System.Net.Security.SslServerAuthenticationOptions
+                    {
+                        ServerCertificate = serverCert,
+                        ClientCertificateRequired = false,
+                        EnabledSslProtocols = protocol,
+                    });
+                    await ssl.ReadAtLeastAsync(new byte[16], 1, throwOnEndOfStream: false); // until the probe closes
+                }
+                catch (Exception ex) when (ex is IOException or System.Security.Authentication.AuthenticationException) { }
+            }
+        });
+        try
+        {
+            var withCert = await TlsProbe.ProbeAsync("127.0.0.1", port, ModbusSecurity.LoadCertificate(certs["client-hmi.pfx"], "pw"), tryRead: false);
+            Assert.True(withCert.Handshake, withCert.Detail);
+            Assert.False(withCert.ClientCertificateRequested, withCert.Detail);
+            var without = await TlsProbe.ProbeAsync("127.0.0.1", port, tryRead: false);
+            Assert.True(without.Handshake, without.Detail);
+            Assert.False(without.ClientCertificateRequested, without.Detail);
+            Assert.Contains(protocol == System.Security.Authentication.SslProtocols.Tls13 ? "can't be seen over TLS 1.3" : "client certificate not requested", without.Detail);
+        }
+        finally
+        {
+            listener.Stop();
+            await Task.WhenAny(server, Task.Delay(2000));
+        }
     }
 
     [Fact]

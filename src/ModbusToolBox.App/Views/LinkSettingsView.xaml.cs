@@ -19,6 +19,12 @@ public partial class LinkSettingsView : UserControl
             m.CertificatePath = path;
     }
 
+    private void BrowseKey(object sender, RoutedEventArgs e)
+    {
+        if (Model is { } m && Pick("PEM private key", "Private keys (*.key;*.pem)|*.key;*.pem|All files (*.*)|*.*") is { } path)
+            m.KeyPath = path;
+    }
+
     private void BrowseCa(object sender, RoutedEventArgs e)
     {
         if (Model is { } m && Pick("Trusted CA certificate", "Certificates (*.pem;*.crt;*.cer;*.der;*.pfx)|*.pem;*.crt;*.cer;*.der;*.pfx|All files (*.*)|*.*") is { } path)

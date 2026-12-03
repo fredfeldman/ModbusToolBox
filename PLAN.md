@@ -22,7 +22,7 @@ JUnit XML and HTML reports; `mbtb test run|compliance|soak|schema`; Tests and Da
 and M9 (Modbus/TCP Security: TLS 1.2/1.3 client and server with mutual certificates and [MB-SEC] roles,
 `mbtb cert make|show|check`, `--tls` on every master command and on `simulate`/`emulate`, TLS plant endpoints,
 a TLS link in the app; TLS probing of port 802 in discovery; version 1.0.0, app icon; portable zip and signed
-MSIX from `build/package.ps1`) implemented, 545 tests passing. The [MB-SEC] code has only been run against
+MSIX from `build/package.ps1`) implemented, 551 tests passing. The [MB-SEC] code has only been run against
 our own TLS server, not a third-party device. The compliance check passes our simulator with 0 failures on TCP,
 RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
 third-party devices. Serial auto-detect is tested against a simulated mismatched line
@@ -132,7 +132,8 @@ Done in M9 (Modbus/TCP Security [MB-SEC]):
 - In TLS 1.3 the server checks the client certificate after the client thinks the handshake is done, so a refused client only notices when the session ends before the first reply; the transport says so in its error.
 - `mbtb cert make` writes a test CA, server and client certificates (ECDSA P-256) as .pfx and .pem/.key; nothing goes into a certificate store. `mbtb cert check host` handshakes without trusting anything and reports the TLS version, the server certificate, whether a client certificate is requested and whether a read is answered; `mbtb sweep` does the same on port 802.
 - UDP needed nothing new in M9: the UDP transport, simulator endpoint, plant endpoints and compliance check over UDP were done in M2–M8.
-- Seen on the development PC: some full test runs failed several TLS tests because the client got a server certificate that didn't chain to the test CA; other runs passed them all. `mbtb cert check` once showed the same loopback certificate re-signed by "Norton Web/Mail Shield Untrusted Root", so an antivirus TLS scanner is the likely cause, but that isn't proven. Trust errors now name the certificate's issuer, which shows such interception.
+- Seen on the development PC: some full test runs failed several TLS tests because the client got a server certificate that didn't chain to the test CA; other runs passed them all. `mbtb cert check` once showed the same loopback certificate re-signed by "Norton Web/Mail Shield Untrusted Root", and a later failing test run reported the server certificate as "issued by 'Norton Web/Mail Shield Untrusted Root'": the antivirus TLS scanner intercepts loopback TLS now and then. Trust errors name the certificate's issuer, which shows such interception.
+- The TLS probe (`mbtb cert check`, sweeps of port 802) offers what Windows allows by default, which for clients here is TLS 1.2 and below; a server that only speaks TLS 1.3 answers with a ProtocolVersion alert, and the probe then tries again offering TLS 1.3. Over TLS 1.3 the probe can't tell whether the server asked for a client certificate, and says so.
 
 ### 3.2 Slave (server) simulator
 - Simulate any number of slave IDs on serial, or Unit IDs behind one TCP server (multiple simultaneous TCP clients).

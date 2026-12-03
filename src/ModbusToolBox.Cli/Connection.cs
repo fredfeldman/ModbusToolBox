@@ -79,7 +79,7 @@ internal sealed class ConnectionOptions
             else if (r.GetValue(Tls) is { } tls)
             {
                 var (host, port) = ParseHostPort(tls, ModbusSecurity.DefaultPort);
-                transport = new TcpTransport(host, port, tls: TlsOpts.GetClientOptions(r));
+                transport = new TcpTransport(host, port, tls: TlsOpts.GetClientOptions(r, output));
             }
             else
             {
@@ -196,11 +196,11 @@ internal sealed class TlsOptions
 
     public bool AnyGiven(ParseResult r) => r.GetValue(Cert) is not null || r.GetValue(Ca) is not null || r.GetValue(Insecure);
 
-    public TlsClientOptions GetClientOptions(ParseResult r)
+    public TlsClientOptions GetClientOptions(ParseResult r, TextWriter output)
     {
         var cert = LoadOwn(r, required: false);
         if (cert is null && !r.GetValue(Insecure))
-            Console.Error.WriteLine("Note: no --cert given; [MB-SEC] servers require a client certificate and will refuse the session.");
+            output.WriteLine("Note: no --cert given; [MB-SEC] servers require a client certificate and will refuse the session.");
         return new TlsClientOptions
         {
             ClientCertificate = cert,

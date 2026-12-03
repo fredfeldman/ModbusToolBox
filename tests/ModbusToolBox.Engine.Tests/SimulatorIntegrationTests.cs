@@ -219,4 +219,16 @@ public sealed class SimulatorIntegrationTests
             Assert.NotNull(request.ResponseAdu);
         }
     }
+
+    [Theory]
+    [InlineData(Link.Tcp)]
+    [InlineData(Link.Udp)]
+    public async Task A_throwing_activity_listener_doesnt_stop_replies(Link link)
+    {
+        await using var rig = await Start(link, FramingMode.Tcp);
+        rig.Sim.Activity += _ => throw new InvalidOperationException("broken log");
+        rig.Sim.Devices[1].Data.WriteRegisters(DataTable.HoldingRegisters, 0, [42]);
+        Assert.Equal(new ushort[] { 42 }, await rig.Master.ReadHoldingRegistersAsync(1, 0, 1));
+        Assert.Equal(new ushort[] { 42 }, await rig.Master.ReadHoldingRegistersAsync(1, 0, 1));
+    }
 }

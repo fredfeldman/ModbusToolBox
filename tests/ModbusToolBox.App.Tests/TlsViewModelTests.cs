@@ -20,7 +20,25 @@ public sealed class TlsViewModelTests : IDisposable
         var ca = TestCertificates.CreateAuthority("App test CA");
         TestCertificates.SavePem(ca, Path.Combine(_dir, "ca.pem"));
         TestCertificates.SavePfx(TestCertificates.CreateServer(ca, ["127.0.0.1"]), Path.Combine(_dir, "server.pfx"), "pw");
-        TestCertificates.SavePfx(TestCertificates.CreateClient(ca, "hmi", "viewer"), Path.Combine(_dir, "hmi.pfx"), null);
+        var hmi = TestCertificates.CreateClient(ca, "hmi", "viewer");
+        TestCertificates.SavePfx(hmi, Path.Combine(_dir, "hmi.pfx"), null);
+        TestCertificates.SavePem(hmi, Path.Combine(_dir, "hmi.pem"), Path.Combine(_dir, "hmi.key"), "kpw"); // key in its own encrypted file
+    }
+
+    [Fact]
+    public void A_pem_certificate_finds_its_key_file()
+    {
+        var link = new LinkSettingsViewModel { Kind = LinkKind.Tls, CertificatePath = F("hmi.pem"), CertificatePassword = "kpw" };
+        Assert.Equal(F("hmi.key"), link.KeyFile()); // the .key beside it, as 'mbtb cert make' writes them
+        var cert = link.CreateTlsClientOptions().ClientCertificate!;
+        Assert.True(cert.HasPrivateKey);
+        Assert.Equal("viewer", ModbusSecurity.GetRole(cert));
+
+        link.KeyPath = F("elsewhere.key");
+        Assert.Equal(F("elsewhere.key"), link.KeyFile()); // the Key field wins
+        link.KeyPath = "";
+        link.CertificatePath = F("hmi.pfx");
+        Assert.Null(link.KeyFile());
     }
 
     public void Dispose()
