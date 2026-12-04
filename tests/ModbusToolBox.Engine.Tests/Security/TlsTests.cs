@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using ModbusToolBox.Engine.Simulation;
 using ModbusToolBox.Protocol;
+using ModbusToolBox.Tests.Shared;
 using ModbusToolBox.Transport;
 
 namespace ModbusToolBox.Engine.Tests.Security;
@@ -23,6 +24,7 @@ public sealed class TlsPki
 
     public TlsPki()
     {
+        LoopbackTls.EnsureNotIntercepted();
         Server = TestCertificates.CreateServer(Ca, ["localhost", "127.0.0.1"]);
         Engineer = TestCertificates.CreateClient(Ca, "eng-laptop", "engineer");
         Viewer = TestCertificates.CreateClient(Ca, "hmi-1", "viewer");

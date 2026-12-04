@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Shared with Engine.Tests: waits out antivirus TLS interception on 127.0.0.1 -->
+    <Compile Include="..\ModbusToolBox.Engine.Tests\Security\LoopbackTls.cs" Link="LoopbackTls.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\ModbusToolBox.App\ModbusToolBox.App.csproj" />
   </ItemGroup>
 

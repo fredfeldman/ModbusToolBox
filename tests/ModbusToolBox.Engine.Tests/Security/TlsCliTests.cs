@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using ModbusToolBox.Cli;
 using ModbusToolBox.Engine.Discovery;
 using ModbusToolBox.Engine.Emulation;
+using ModbusToolBox.Tests.Shared;
 using ModbusToolBox.Transport;
 
 namespace ModbusToolBox.Engine.Tests.Security;
@@ -16,6 +17,7 @@ public sealed class CertFolder : IDisposable
 
     public CertFolder()
     {
+        LoopbackTls.EnsureNotIntercepted();
         var output = new StringWriter();
         MakeExit = CliApp.RunAsync(["cert", "make", "-o", Dir, "--server", "localhost,127.0.0.1", "--client", "hmi:viewer", "--client", "eng:engineer", "--password", "pw"], output)
             .GetAwaiter().GetResult();

@@ -1,5 +1,6 @@
 using System.IO;
 using ModbusToolBox.App.ViewModels;
+using ModbusToolBox.Tests.Shared;
 using ModbusToolBox.Transport;
 
 namespace ModbusToolBox.App.Tests;
@@ -17,6 +18,7 @@ public sealed class TlsViewModelTests : IDisposable
 
     public TlsViewModelTests()
     {
+        LoopbackTls.EnsureNotIntercepted();
         var ca = TestCertificates.CreateAuthority("App test CA");
         TestCertificates.SavePem(ca, Path.Combine(_dir, "ca.pem"));
         TestCertificates.SavePfx(TestCertificates.CreateServer(ca, ["127.0.0.1"]), Path.Combine(_dir, "server.pfx"), "pw");
