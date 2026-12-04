@@ -106,8 +106,8 @@ public static class ProjectMapper
         var m = vm.Master;
 
         var previousDevice = previous?.Master?.Device is { } pd ? previous.Devices.FirstOrDefault(d => string.Equals(d.Name, pd, StringComparison.OrdinalIgnoreCase)) : null;
-        // The connection the Master tab was opened with: the master's, else its device's (see Apply).
-        var masterName = previous?.Master?.Connection ?? previousDevice?.Connection ?? MasterConnection;
+        // The connection the Master tab was opened with: the master's, else its device's, else the only one (see Apply).
+        var masterName = previous?.Master?.Connection ?? previousDevice?.Connection ?? previous?.DefaultConnection()?.Name ?? MasterConnection;
         var masterConn = ToConnection(m.Link, masterName, baseDirectory, m.TimeoutMs, m.Retries);
         var testsConn = ToConnection(vm.Tests.Link, previous?.Tests?.Connection is { } tn && tn != masterName ? tn : TestsConnection, baseDirectory, vm.Tests.TimeoutMs, vm.Tests.Retries);
         var testsSame = testsConn with { Name = masterName } == masterConn;

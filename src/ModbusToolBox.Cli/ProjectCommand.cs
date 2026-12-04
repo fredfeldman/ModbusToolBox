@@ -423,8 +423,11 @@ internal static class ProjectCommand
                     var index = 0;
                     if (allDevices)
                     {
-                        // The poll groups belong to the master's connection, which may not be any device's.
-                        var mc = ProjectOptions.Lookup(() => m.Connection is { } n ? project.GetConnection(n) : project.DefaultConnection())
+                        // The poll groups belong to the master's connection, which may not be any device's; without one,
+                        // the master's tag-map device's, as in the app.
+                        var mc = ProjectOptions.Lookup(() => m.Connection is { } n ? project.GetConnection(n)
+                                : m.Device is { } md && project.GetDevice(md).Connection is { } dc ? project.GetConnection(dc)
+                                : project.DefaultConnection())
                             ?? throw new UsageException($"The project has {project.Connections.Count} connections and the master names none, so --groups doesn't know where to poll.");
                         index = targets.FindIndex(t => connectionOf.TryGetValue(t.Target.Master, out var cn) && cn.Equals(mc.Name, StringComparison.OrdinalIgnoreCase));
                         if (index < 0)

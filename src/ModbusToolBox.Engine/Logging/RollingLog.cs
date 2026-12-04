@@ -12,7 +12,7 @@ public sealed record RollingLogOptions
     /// <summary>Folder the log files are written to; created when missing.</summary>
     public required string Folder { get; init; }
 
-    /// <summary>Start of every file name, e.g. "master" gives master-20261203-101500-123.jsonl.</summary>
+    /// <summary>Start of every file name, e.g. "master" gives master-20261203-101500-123Z.jsonl (UTC).</summary>
     public string Prefix { get; init; } = "traffic";
 
     public string Extension { get; init; } = ".jsonl";
@@ -32,7 +32,7 @@ public sealed record RollingLogOptions
 }
 
 /// <summary>
-/// A line log on disk with a size and file-count limit. Each file is named prefix-yyyyMMdd-HHmmss-fff.ext (UTC), so
+/// A line log on disk with a size and file-count limit. Each file is named prefix-yyyyMMdd-HHmmss-fffZ.ext (UTC), so
 /// nothing is ever renamed (safe while another program has a file open) and files sort by time. When the next
 /// line would take the file past <see cref="RollingLogOptions.MaxFileBytes"/> a new file is started, and the
 /// oldest files with the same prefix are deleted until at most <see cref="RollingLogOptions.MaxFiles"/> remain.
@@ -40,6 +40,7 @@ public sealed record RollingLogOptions
 /// </summary>
 public sealed class RollingLog : IDisposable
 {
+    private const string StampFormat = "yyyyMMdd-HHmmss-fff";
     private static readonly Encoding Utf8 = new UTF8Encoding(false);
     private readonly object _gate = new();
     private readonly Func<DateTime> _now;
@@ -102,7 +103,7 @@ public sealed class RollingLog : IDisposable
         var stamp = _now();
         if (stamp <= _lastName) stamp = _lastName.AddMilliseconds(1);
         _lastName = stamp;
-        var path = Path.Combine(Options.Folder, $"{Options.Prefix}-{stamp.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)}{Options.Extension}");
+        var path = Path.Combine(Options.Folder, $"{Options.Prefix}-{stamp.ToString(StampFormat, CultureInfo.InvariantCulture)}Z{Options.Extension}");
         _file = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
         _size = _file.Length;
         CurrentFile = path;
@@ -124,13 +125,15 @@ public sealed class RollingLog : IDisposable
 
     /// <summary>
     /// Another program (a second app or mbtb logging to the same folder) is still writing the file. It opened it
-    /// allowing deletion, so File.Delete would succeed and its log would vanish; opening it exclusively fails instead.
+    /// allowing deletion, so File.Delete would succeed and its log would vanish. Opening it while refusing other
+    /// writers fails only then; a viewer that just reads the file doesn't count (deleting may then fail, and is
+    /// tried again at the next new file).
     /// </summary>
     private static bool InUse(string path)
     {
         try
         {
-            using var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            using var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             return false;
         }
         catch (FileNotFoundException) { return false; }
@@ -141,9 +144,9 @@ public sealed class RollingLog : IDisposable
     public static IReadOnlyList<string> Files(RollingLogOptions options)
     {
         if (!Directory.Exists(options.Folder)) return [];
-        var stampLength = "yyyyMMdd-HHmmss-fff".Length;
-        return [.. Directory.EnumerateFiles(options.Folder, $"{options.Prefix}-*{options.Extension}")
-            .Where(f => Path.GetFileNameWithoutExtension(f).Length == options.Prefix.Length + 1 + stampLength)
+        // Only UTC names (…Z): files from before the switch to UTC would sort out of order, so they're left alone.
+        return [.. Directory.EnumerateFiles(options.Folder, $"{options.Prefix}-*Z{options.Extension}")
+            .Where(f => Path.GetFileNameWithoutExtension(f).Length == options.Prefix.Length + 1 + StampFormat.Length + 1)
             .Order(StringComparer.OrdinalIgnoreCase)];
     }
 

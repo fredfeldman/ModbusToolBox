@@ -304,6 +304,27 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Saving_keeps_the_only_connection_when_the_master_names_none()
+    {
+        var path = WriteProject("single.mbtb.json", """
+            { "name": "single",
+              "connections": [ { "name": "plc", "tcp": "127.0.0.1:1502" } ],
+              "devices": [ { "name": "drive", "profile": "library:generic-vfd" } ],
+              "master": { "device": "drive" } }
+            """);
+        Assert.Equal("Opened single.", await _vm.OpenProjectAsync(path));
+        Assert.Equal(1502, _vm.Master.Link.Port);
+        _vm.Master.Link.Port = 1503;
+        _vm.Tests.Link.Port = 1503; // the Tests tab opened on the same connection
+        Assert.Equal($"Saved {path}.", _vm.SaveProject(path));
+        var saved = ProjectFile.Load(path);
+        var only = Assert.Single(saved.Connections); // no second "master" connection
+        Assert.Equal(("plc", "127.0.0.1:1503"), (only.Name, only.Tcp));
+        Assert.Equal("plc", saved.Master!.Connection);
+        Assert.Equal("plc", Assert.Single(saved.Devices).Connection);
+    }
+
+    [Fact]
     public async Task Opening_a_serial_project_resets_data_and_stop_bits_to_their_defaults()
     {
         var link = _vm.Master.Link;

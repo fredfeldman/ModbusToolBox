@@ -155,6 +155,14 @@ public sealed class ProjectCliTests : IDisposable
         Assert.Equal(ExitCodes.Ok, exit);
         Assert.Matches(@"SpeedSetpoint\s+50 Hz", text);
         Assert.Contains("[g] unit 1 holding 100 +1: 111", text);
+
+        // A master that names no connection: its tag-map device's, as in the app.
+        drive.Devices[1].Data.WriteRegisters(DataTable.HoldingRegisters, 1, [222]);
+        var project = ProjectFile.Load(file);
+        (project with { Master = project.Master! with { Connection = null, Device = "vfd", PollGroups = [new ProjectPollGroup { Name = "g", Start = 1, Count = 1 }] } }).Save(file);
+        (exit, text) = await Run("poll", "--project", file, "--groups", "--times", "1");
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Contains("[g] unit 1 holding 1 +1: 222", text);
     }
 
     [Fact]
