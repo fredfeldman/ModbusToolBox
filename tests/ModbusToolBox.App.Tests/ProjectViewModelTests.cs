@@ -1,6 +1,8 @@
 using System.IO;
 using ModbusToolBox.App.ViewModels;
+using ModbusToolBox.Engine.Emulation;
 using ModbusToolBox.Engine.Simulation;
+using ModbusToolBox.Protocol.Data;
 using ModbusToolBox.Project;
 
 namespace ModbusToolBox.App.Tests;
@@ -189,5 +191,128 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
         {
             await other.DisposeAsync();
         }
+    }
+
+    private string WriteProject(string name, string json)
+    {
+        var path = Path.Combine(_dir, name);
+        File.WriteAllText(path, json);
+        return path;
+    }
+
+    [Fact]
+    public async Task A_device_point_list_is_used_and_unit_changes_after_loading_are_saved()
+    {
+        var path = WriteProject("points.mbtb.json", """
+            { "name": "points",
+              "connections": [ { "name": "plc", "tcp": "127.0.0.1:1502" } ],
+              "devices": [ { "name": "drive", "unit": 3, "profile": "library:generic-vfd", "points": [ "StatusWord", "SpeedSetpoint" ] } ],
+              "master": { "connection": "plc", "device": "drive" } }
+            """);
+        Assert.Equal("Opened points.", await _vm.OpenProjectAsync(path));
+        var m = _vm.Master;
+        Assert.Equal(["SpeedSetpoint", "StatusWord"], m.Tags.Select(t => t.Name)); // in the profile's order
+        Assert.StartsWith("Generic variable-frequency drive: 2 of 9 point(s)", m.TagStatus);
+
+        // Unit and interval take effect without pressing Load again, so they're what gets saved.
+        m.TagUnit = 7;
+        m.TagIntervalMs = 400;
+        Assert.Equal($"Saved {path}.", _vm.SaveProject(path));
+        var device = Assert.Single(ProjectFile.Load(path).Devices);
+        Assert.Equal(("drive", "plc", 7, 400), (device.Name, device.Connection, device.Unit, device.IntervalMs));
+        Assert.Equal(["StatusWord", "SpeedSetpoint"], device.Points);
+
+        // Another profile drops the point list (it named the old profile's points); clearing drops the device.
+        m.TagProfile = "another-device.json";
+        Assert.Null(m.TagPoints);
+        m.ClearTagMap();
+        _vm.SaveProject(path);
+        var saved = ProjectFile.Load(path);
+        Assert.Empty(saved.Devices);
+        Assert.Null(saved.Master!.Device);
+    }
+
+    [Fact]
+    public async Task A_device_whose_tag_map_cant_load_is_kept_when_saving()
+    {
+        // A profile file that has gone, and a device on a connection the Master tab doesn't use.
+        foreach (var (file, device, problem) in new[]
+        {
+            ("gone.mbtb.json", """{ "name": "drive", "unit": 4, "profile": "moved-away.json", "points": [ "A" ] }""", "Can't load the tag map"),
+            ("other.mbtb.json", """{ "name": "drive", "connection": "plc2", "unit": 4, "profile": "library:generic-vfd" }""", "is on connection 'plc2'"),
+        })
+        {
+            var path = WriteProject(file, $$"""
+                { "name": "keep",
+                  "connections": [ { "name": "plc1", "tcp": "127.0.0.1:1502" }, { "name": "plc2", "tcp": "10.0.0.2:502" } ],
+                  "devices": [ {{device}} ],
+                  "master": { "connection": "plc1", "device": "drive" } }
+                """);
+            var original = Assert.Single(ProjectFile.Load(path).Devices);
+            var status = await _vm.OpenProjectAsync(path);
+            Assert.Contains(problem, status);
+            Assert.False(_vm.Master.HasTagMap);
+            Assert.Equal(1502, _vm.Master.Link.Port); // the master's own connection
+
+            Assert.Equal($"Saved {path}.", _vm.SaveProject(path));
+            var saved = ProjectFile.Load(path);
+            Assert.Equal(original, Assert.Single(saved.Devices), DeviceComparer.Instance);
+            Assert.Equal("drive", saved.Master!.Device);
+            Assert.Equal("plc1", saved.Master.Connection);
+        }
+    }
+
+    private sealed class DeviceComparer : IEqualityComparer<ProjectDevice>
+    {
+        public static readonly DeviceComparer Instance = new();
+        public bool Equals(ProjectDevice? a, ProjectDevice? b) =>
+            a is not null && b is not null && (a.Name, a.Connection, a.Unit, a.Profile, a.IntervalMs) == (b.Name, b.Connection, b.Unit, b.Profile, b.IntervalMs)
+            && (a.Points ?? []).SequenceEqual(b.Points ?? []);
+        public int GetHashCode(ProjectDevice d) => d.Name.GetHashCode(StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_edited_tag_loses_only_what_its_display_adds()
+    {
+        var text = new PointDefinition { Name = "Label", Address = 0, Type = ValueFormat.Ascii, Size = 8, Unit = "x" };
+        Assert.Equal("Pump (A)", MasterViewModel.ValueToWrite(text, " Pump (A) "));
+        var number = new PointDefinition { Name = "Speed", Address = 1, Unit = "Hz" };
+        Assert.Equal("(5)", MasterViewModel.ValueToWrite(number, "(5) Hz")); // no enum: brackets aren't a label
+        var state = new PointDefinition { Name = "State", Address = 2, Enum = new() { ["1"] = "Running" } };
+        Assert.Equal("1", MasterViewModel.ValueToWrite(state, "Running (1)"));
+        var flags = new PointDefinition { Name = "Flags", Address = 3, Bits = new() { ["Fault"] = 3 } };
+        Assert.Equal("9", MasterViewModel.ValueToWrite(flags, "9 [Fault]"));
+    }
+
+    [Fact]
+    public async Task The_master_uses_its_device_connection_when_it_names_none()
+    {
+        var path = WriteProject("devconn.mbtb.json", """
+            { "name": "devconn",
+              "connections": [ { "name": "plc1", "tcp": "127.0.0.1:1502" }, { "name": "plc2", "tcp": "127.0.0.1:2502" } ],
+              "devices": [ { "name": "drive", "connection": "plc2", "profile": "library:generic-vfd" } ],
+              "master": { "device": "drive" } }
+            """);
+        Assert.Equal("Opened devconn.", await _vm.OpenProjectAsync(path));
+        Assert.Equal(2502, _vm.Master.Link.Port);
+        Assert.True(_vm.Master.HasTagMap, _vm.Master.TagStatus);
+        _vm.SaveProject(path);
+        var saved = ProjectFile.Load(path);
+        Assert.Equal("plc2", saved.Master!.Connection);
+        Assert.Equal("plc2", Assert.Single(saved.Devices).Connection);
+        Assert.Equal("127.0.0.1:1502", saved.GetConnection("plc1").Tcp); // untouched
+    }
+
+    [Fact]
+    public async Task Opening_a_serial_project_resets_data_and_stop_bits_to_their_defaults()
+    {
+        var link = _vm.Master.Link;
+        link.DataBits = 7;
+        link.StopBits = 2;
+        var path = WriteProject("serial.mbtb.json", """
+            { "name": "serial", "connections": [ { "name": "line", "serial": "COM9", "baudRate": 9600, "parity": "even" } ] }
+            """);
+        Assert.Equal("Opened serial.", await _vm.OpenProjectAsync(path));
+        Assert.Equal((8, 1), (link.DataBits, link.StopBits));
     }
 }

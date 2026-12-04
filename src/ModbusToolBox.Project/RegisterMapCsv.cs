@@ -126,7 +126,7 @@ public static class RegisterMapCsv
                 var isBit = table is DataTable.Coils or DataTable.DiscreteInputs;
                 var type = Cell("type") is { Length: > 0 } t && !isBit ? ParseType(t) : ValueFormat.U16;
                 var order = Cell("order") is { Length: > 0 } o ? ParseOrder(o) : "abcd";
-                var size = Cell("size") is { Length: > 0 } s ? int.Parse(s, NumberStyles.None, CultureInfo.InvariantCulture) : (int?)null;
+                var size = Cell("size") is { Length: > 0 } s ? ParseSize(s) : (int?)null;
                 if (type != ValueFormat.Ascii && size is not null && size != ValueFormats.Width(type))
                     warnings.Add($"{where}: size {size} ignored; {ValueFormats.Name(type)} uses {ValueFormats.Width(type)} register(s).");
                 var scale = Cell("scale") is { Length: > 0 } sc ? ParseNumber(sc, "scale") : 1;
@@ -282,6 +282,12 @@ public static class RegisterMapCsv
         }
         return result;
     }
+
+    /// <summary>Registers of a point: at most 125, what one FC 03/04 read can return [MB-AP] §6.3.</summary>
+    private static int ParseSize(string text) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= Protocol.ModbusLimits.MaxReadRegisters
+            ? n
+            : throw new FormatException($"size '{text}' must be 1–{Protocol.ModbusLimits.MaxReadRegisters} registers.");
 
     private static double ParseNumber(string text, string what)
     {

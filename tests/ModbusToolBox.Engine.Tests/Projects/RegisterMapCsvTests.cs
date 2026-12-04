@@ -112,6 +112,21 @@ public sealed class RegisterMapCsvTests
     }
 
     [Fact]
+    public void A_size_that_isnt_a_readable_register_count_is_a_row_error()
+    {
+        var result = RegisterMapCsv.Parse("name,address,type,size\nhuge,0,ascii,99999999999\nlong,10,ascii,126\nzero,20,ascii,0\nfine,30,ascii,125\n");
+        Assert.Equal(["fine"], result.Points.Select(p => p.Name));
+        Assert.Collection(result.Errors,
+            e => Assert.Equal("Line 2 (huge): size '99999999999' must be 1–125 registers.", e),
+            e => Assert.Equal("Line 3 (long): size '126' must be 1–125 registers.", e),
+            e => Assert.Equal("Line 4 (zero): size '0' must be 1–125 registers.", e));
+
+        // A hand-written profile with too long a text point is refused too.
+        var profile = RegisterMapCsv.ToProfile([result.Points[0] with { Size = 200 }], "p");
+        Assert.Contains(ProfileValidator.Validate(profile), e => e.Contains("more than one read can return", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Imported_points_make_a_draft_profile_that_validates()
     {
         var result = RegisterMapCsv.Parse("name,address,type,unit\nVoltage,0,f32,V\nCurrent,2,f32,A\n");

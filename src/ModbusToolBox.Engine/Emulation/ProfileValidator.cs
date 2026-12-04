@@ -33,6 +33,8 @@ public static class ProfileValidator
 
             if (p.Type == ValueFormat.Ascii && p.Size is null or < 1 && !p.IsBit)
                 errors.Add($"{label}: ascii points need a size (registers).");
+            else if (p.Type == ValueFormat.Ascii && !p.IsBit && p.Size > Protocol.ModbusLimits.MaxReadRegisters)
+                errors.Add($"{label}: size {p.Size} is more than one read can return ({Protocol.ModbusLimits.MaxReadRegisters} registers).");
             if (p.Address + p.Width > 0x10000)
                 errors.Add($"{label} runs past address 65535.");
             if (p.Table is DataTable.DiscreteInputs or DataTable.InputRegisters && p.Access == PointAccess.WriteOnly)

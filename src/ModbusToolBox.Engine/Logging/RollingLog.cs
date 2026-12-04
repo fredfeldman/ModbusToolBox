@@ -32,7 +32,7 @@ public sealed record RollingLogOptions
 }
 
 /// <summary>
-/// A line log on disk with a size and file-count limit. Each file is named prefix-yyyyMMdd-HHmmss-fff.ext, so
+/// A line log on disk with a size and file-count limit. Each file is named prefix-yyyyMMdd-HHmmss-fff.ext (UTC), so
 /// nothing is ever renamed (safe while another program has a file open) and files sort by time. When the next
 /// line would take the file past <see cref="RollingLogOptions.MaxFileBytes"/> a new file is started, and the
 /// oldest files with the same prefix are deleted until at most <see cref="RollingLogOptions.MaxFiles"/> remain.
@@ -53,7 +53,8 @@ public sealed class RollingLog : IDisposable
         if (options.MaxFileBytes < 1024) throw new ArgumentException("The log file size limit must be at least 1 KB.");
         if (options.MaxFiles < 1) throw new ArgumentException("Keep at least one log file.");
         Options = options;
-        _now = now ?? (() => DateTime.Now);
+        // UTC: local time repeats an hour when daylight saving ends, which would sort newer files before older ones.
+        _now = now ?? (() => DateTime.UtcNow);
         Directory.CreateDirectory(options.Folder);
     }
 
@@ -115,10 +116,25 @@ public sealed class RollingLog : IDisposable
         var files = Files(Options);
         foreach (var old in files.Take(Math.Max(0, files.Count - Options.MaxFiles)))
         {
-            if (string.Equals(old, CurrentFile, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(old, CurrentFile, StringComparison.OrdinalIgnoreCase) || InUse(old)) continue;
             try { File.Delete(old); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LastError = ex.Message; }
         }
+    }
+
+    /// <summary>
+    /// Another program (a second app or mbtb logging to the same folder) is still writing the file. It opened it
+    /// allowing deletion, so File.Delete would succeed and its log would vanish; opening it exclusively fails instead.
+    /// </summary>
+    private static bool InUse(string path)
+    {
+        try
+        {
+            using var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
     }
 
     /// <summary>The log's files in the folder, oldest first.</summary>

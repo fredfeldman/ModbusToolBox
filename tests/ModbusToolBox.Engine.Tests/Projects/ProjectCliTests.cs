@@ -134,6 +134,30 @@ public sealed class ProjectCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Poll_groups_go_to_the_masters_connection_not_the_first_devices()
+    {
+        var plc = new ModbusSimulator();
+        plc.AddDevice(1).Data.WriteRegisters(DataTable.HoldingRegisters, 100, [111]);
+        await using var plcEp = plc.StartTcp(new IPEndPoint(IPAddress.Loopback, 0));
+        var (drive, _) = Drive();
+        await using var driveEp = drive.StartTcp(new IPEndPoint(IPAddress.Loopback, 0));
+
+        var file = Path.Combine(_dir, "two.mbtb.json");
+        new ProjectFile
+        {
+            Name = "two",
+            Connections = [new ProjectConnection { Name = "plc", Tcp = $"127.0.0.1:{plcEp.Port}" }, new ProjectConnection { Name = "drives", Tcp = $"127.0.0.1:{driveEp.Port}" }],
+            Devices = [new ProjectDevice { Name = "vfd", Connection = "drives", Profile = "library:generic-vfd", Points = ["SpeedSetpoint"] }],
+            Master = new ProjectMaster { Connection = "plc", PollGroups = [new ProjectPollGroup { Name = "g", Start = 100, Count = 1 }] },
+        }.Save(file);
+
+        var (exit, text) = await Run("poll", "--project", file, "--groups", "--times", "1");
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Matches(@"SpeedSetpoint\s+50 Hz", text);
+        Assert.Contains("[g] unit 1 holding 100 +1: 111", text);
+    }
+
+    [Fact]
     public async Task Map_export_and_import_round_trip_a_profile()
     {
         var csv = Path.Combine(_dir, "vfd.csv");

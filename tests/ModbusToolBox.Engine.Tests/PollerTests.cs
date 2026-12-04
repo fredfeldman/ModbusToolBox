@@ -39,6 +39,23 @@ public class PollerTests
     }
 
     [Fact]
+    public async Task A_throwing_completed_listener_doesnt_fail_the_transaction()
+    {
+        await using var rig = await SimulatorIntegrationTests.Start(Link.Tcp, FramingMode.Tcp);
+        var failures = new List<Exception>();
+        var seen = 0;
+        rig.Master.Completed += _ => throw new InvalidOperationException("listener broke");
+        rig.Master.Completed += _ => Interlocked.Increment(ref seen);
+        rig.Master.HandlerFailed += ex => { lock (failures) failures.Add(ex); };
+
+        await using var poller = new Poller(rig.Master);
+        var result = await poller.PollOnceAsync(new PollGroup { Count = 1 });
+        Assert.Equal(TransactionOutcome.Success, result.Transaction.Outcome);
+        Assert.Equal(1, seen); // the next listener still ran
+        Assert.Equal("listener broke", Assert.Single(failures).Message);
+    }
+
+    [Fact]
     public async Task Statistics_count_exceptions_and_timeouts()
     {
         await using var rig = await SimulatorIntegrationTests.Start(Link.Tcp, FramingMode.Tcp,

@@ -47,6 +47,30 @@ public sealed class TrafficLogTests : IDisposable
     }
 
     [Fact]
+    public void Files_are_named_in_utc_and_another_programs_open_file_isnt_pruned()
+    {
+        var options = new RollingLogOptions { Folder = _dir, Prefix = "master", MaxFiles = 1 };
+        var before = DateTime.UtcNow.AddSeconds(-1).ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        using (var log = new RollingLog(options))
+        {
+            log.WriteLine("x");
+            var name = Path.GetFileName(log.CurrentFile)!;
+            Assert.True(string.CompareOrdinal(name, $"master-{before}") > 0, name);
+        }
+
+        // Another program logging here with the same prefix still has its (older) file open.
+        Directory.CreateDirectory(_dir);
+        var theirs = Path.Combine(_dir, "master-20200101-000000-000.jsonl");
+        using (var other = new FileStream(theirs, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        {
+            using (var log = new RollingLog(options)) log.WriteLine("y");
+            Assert.True(File.Exists(theirs));
+        }
+        using (var log = new RollingLog(options)) log.WriteLine("z");
+        Assert.False(File.Exists(theirs)); // closed now: pruned as the oldest
+    }
+
+    [Fact]
     public void Bad_limits_are_refused()
     {
         Assert.Throws<ArgumentException>(() => new RollingLog(new RollingLogOptions { Folder = _dir, MaxFileBytes = 10 }));

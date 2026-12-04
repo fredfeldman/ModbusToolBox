@@ -74,8 +74,10 @@ public static class ProjectMapper
             l.PortName = port;
             l.BaudRate = c.BaudRate;
             l.Parity = c.Parity switch { "none" => Parity.None, "odd" => Parity.Odd, _ => Parity.Even };
-            if (c.DataBits is { } db) l.DataBits = db;
-            if (c.StopBits is { } sb) l.StopBits = sb;
+            // Unset means the default for the framing and parity, not what the tab had before.
+            var settings = c.ToSerialSettings();
+            l.DataBits = settings.DataBits;
+            l.StopBits = settings.StopBits == StopBits.Two ? 2 : 1;
             return;
         }
         var text = c.Tcp ?? c.Udp ?? c.Tls!;
@@ -103,7 +105,9 @@ public static class ProjectMapper
         string? Rel(string? path) => Optional(ProjectPaths.MakeRelative(path?.Trim(), baseDirectory));
         var m = vm.Master;
 
-        var masterName = previous?.Master?.Connection ?? MasterConnection;
+        var previousDevice = previous?.Master?.Device is { } pd ? previous.Devices.FirstOrDefault(d => string.Equals(d.Name, pd, StringComparison.OrdinalIgnoreCase)) : null;
+        // The connection the Master tab was opened with: the master's, else its device's (see Apply).
+        var masterName = previous?.Master?.Connection ?? previousDevice?.Connection ?? MasterConnection;
         var masterConn = ToConnection(m.Link, masterName, baseDirectory, m.TimeoutMs, m.Retries);
         var testsConn = ToConnection(vm.Tests.Link, previous?.Tests?.Connection is { } tn && tn != masterName ? tn : TestsConnection, baseDirectory, vm.Tests.TimeoutMs, vm.Tests.Retries);
         var testsSame = testsConn with { Name = masterName } == masterConn;
@@ -115,18 +119,22 @@ public static class ProjectMapper
         var devices = previous?.Devices.Where(d => !string.Equals(d.Name, deviceName, StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
         if (m.TagMapSettings is { } tag)
         {
-            var old = previous?.Devices.FirstOrDefault(d => string.Equals(d.Name, deviceName, StringComparison.OrdinalIgnoreCase));
             deviceName ??= m.TagMapName ?? "Device";
             while (devices.Any(d => d.Name.Equals(deviceName, StringComparison.OrdinalIgnoreCase))) deviceName += " (master)";
             devices.Insert(0, new ProjectDevice
             {
                 Name = deviceName,
-                Connection = masterName,
+                Connection = previousDevice?.Connection ?? masterName,
                 Unit = tag.Unit,
                 Profile = Rel(tag.Profile),
-                Points = old?.Points,
+                Points = m.TagPoints is { Count: > 0 } points ? [.. points] : null,
                 IntervalMs = tag.IntervalMs,
             });
+        }
+        else if (previousDevice is not null && m.TagProfile.Trim().Length > 0)
+        {
+            // The device's tag map didn't load (a profile that moved, another connection): keep the device as it was.
+            devices.Insert(0, previousDevice);
         }
         else deviceName = null;
 
@@ -230,23 +238,38 @@ public static class ProjectMapper
         }
 
         var m = vm.Master;
+        ProjectDevice? device = null;
+        ProjectConnection? masterConnection = null;
         Try("Master", () =>
         {
-            if (p.DefaultConnection() is { } c) Apply(c, m.Link, dir);
-            m.TimeoutMs = p.Master?.TimeoutMs ?? p.DefaultConnection()?.TimeoutMs ?? 1000;
-            m.Retries = p.Master?.Retries ?? p.DefaultConnection()?.Retries ?? 0;
+            device = p.Master?.Device is { } name ? p.GetDevice(name) : null;
+            // The master's connection; without one, the tag map device's.
+            masterConnection = p.Master?.Connection is { } mc ? p.GetConnection(mc)
+                : device?.Connection is { } dc ? p.GetConnection(dc)
+                : p.DefaultConnection();
+            if (masterConnection is { } c) Apply(c, m.Link, dir);
+            m.TimeoutMs = p.Master?.TimeoutMs ?? masterConnection?.TimeoutMs ?? 1000;
+            m.Retries = p.Master?.Retries ?? masterConnection?.Retries ?? 0;
             m.ReplaceGroups(p.Master?.PollGroups ?? []);
         });
         Try("Tag map", () =>
         {
             m.ClearTagMap();
             m.SelectedTagLibrary = null;
-            if (p.Master?.Device is not { } name) return;
-            var d = p.GetDevice(name);
+            if (device is not { } d) return;
             m.TagProfile = ProfileReference(d.Profile, dir) ?? "";
+            m.TagPoints = d.Points is { Count: > 0 } points ? points : null;
             m.TagUnit = d.Unit;
             m.TagIntervalMs = d.IntervalMs;
+            var on = d.Connection is { } dc ? p.GetConnection(dc) : masterConnection;
+            if (masterConnection is not null && on is not null && !string.Equals(on.Name, masterConnection.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                // The Master tab has one link; reading the device over another would give the wrong device's values.
+                m.TagStatus = $"Device '{d.Name}' is on connection '{on.Name}', but the Master tab uses '{masterConnection.Name}'. Its tag map isn't loaded.";
+                throw new InvalidOperationException(m.TagStatus);
+            }
             m.LoadTagMap();
+            if (m.TagMapSettings is null) throw new FormatException(m.TagStatus);
         });
 
         var sim = vm.Simulator;

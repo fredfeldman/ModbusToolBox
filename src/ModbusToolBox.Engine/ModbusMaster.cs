@@ -110,6 +110,23 @@ public sealed class ModbusMaster(IModbusTransport transport, FramingMode framing
     /// <summary>Raised after every <see cref="ExecuteAsync"/>, with the final result (statistics, dashboards).</summary>
     public event Action<ModbusTransaction>? Completed;
 
+    /// <summary>Raised when a <see cref="Completed"/> handler throws; the transaction still returns normally.</summary>
+    public event Action<Exception>? HandlerFailed;
+
+    // A listener (log, statistics) that fails must not turn a good transaction into an error or stop a poll loop.
+    private void RaiseCompleted(ModbusTransaction t)
+    {
+        if (Completed is not { } handlers) return;
+        foreach (var handler in handlers.GetInvocationList().Cast<Action<ModbusTransaction>>())
+        {
+            try { handler(t); }
+            catch (Exception ex)
+            {
+                try { HandlerFailed?.Invoke(ex); } catch (Exception) { }
+            }
+        }
+    }
+
     public async Task<ModbusTransaction> ExecuteAsync(byte unitId, ModbusRequest request, CancellationToken ct = default)
     {
         var pdu = request.ToPdu();
@@ -130,7 +147,7 @@ public sealed class ModbusMaster(IModbusTransport transport, FramingMode framing
                     break;
             }
             var done = last! with { OtherEvents = others };
-            Completed?.Invoke(done);
+            RaiseCompleted(done);
             return done;
         }
         finally

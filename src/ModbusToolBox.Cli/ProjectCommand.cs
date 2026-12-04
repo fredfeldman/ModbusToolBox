@@ -372,6 +372,21 @@ internal static class ProjectCommand
             var targets = new List<(MasterTarget Target, string Title, TagMap? Map, List<PollGroup> Groups, TimeSpan Interval)>();
             var allDevices = project is not null && !conn.HasLink(r) && r.GetValue(proj.Device) is null && r.GetValue(profile) is null && project.Devices.Count > 0;
             RollingLog? shared = null;
+            var pending = new List<ModbusMaster>();
+            // A master on a project connection; disposed with the targets, or on its own if no target got it.
+            ModbusMaster OpenConnection(ProjectConnection c)
+            {
+                ModbusMaster master;
+                try { master = c.CreateMaster(project!.BaseDirectory, r.GetResult(conn.Timeout) is { Implicit: false } ? TimeSpan.FromMilliseconds(r.GetValue(conn.Timeout)) : null); }
+                catch (Exception ex) when (ex is FormatException or IOException or System.Security.Cryptography.CryptographicException or InvalidOperationException)
+                {
+                    throw new UsageException($"Connection '{c.Name}': {ex.Message}");
+                }
+                pending.Add(master);
+                if (r.GetValue(conn.Trace)) ConnectionOptions.AttachTrace(master, output);
+                return master;
+            }
+            var connectionOf = new Dictionary<ModbusMaster, string>();
             try
             {
                 if (allDevices)
@@ -380,18 +395,13 @@ internal static class ProjectCommand
                     foreach (var byConnection in project!.Devices.GroupBy(d => ProjectOptions.Lookup(() => project.ConnectionFor(d)).Name, StringComparer.OrdinalIgnoreCase))
                     {
                         var c = project.GetConnection(byConnection.Key);
-                        ModbusMaster master;
-                        try { master = c.CreateMaster(project.BaseDirectory, r.GetResult(conn.Timeout) is { Implicit: false } ? TimeSpan.FromMilliseconds(r.GetValue(conn.Timeout)) : null); }
-                        catch (Exception ex) when (ex is FormatException or IOException or System.Security.Cryptography.CryptographicException or InvalidOperationException)
-                        {
-                            throw new UsageException($"Connection '{c.Name}': {ex.Message}");
-                        }
-                        if (r.GetValue(conn.Trace)) ConnectionOptions.AttachTrace(master, output);
+                        var master = OpenConnection(c);
+                        connectionOf[master] = c.Name;
                         var first = true;
                         foreach (var d in byConnection)
                         {
-                            var target = new MasterTarget { Master = master, Unit = (byte)d.Unit, Project = project, Device = d, Logger = first && shared is not null ? new MasterTrafficLog(master, shared, c.Name) : null };
                             var map = ProjectOptions.Lookup(() => TagMap.FromProfile(project.LoadProfile(d), only.Length > 0 ? only : d.Points));
+                            var target = new MasterTarget { Master = master, Unit = (byte)d.Unit, Project = project, Device = d, Logger = first && shared is not null ? new MasterTrafficLog(master, shared, c.Name) : null };
                             targets.Add((target, $"{d.Name} (unit {d.Unit}, {c.Describe()})", map, [], TimeSpan.FromMilliseconds(d.IntervalMs)));
                             first = false;
                         }
@@ -409,7 +419,23 @@ internal static class ProjectCommand
                 if (r.GetValue(groups))
                 {
                     if (project?.Master is not { PollGroups.Count: > 0 } m) throw new UsageException("--groups needs a project with master poll groups.");
-                    targets[0].Groups.AddRange(m.PollGroups.Where(g => g.Enabled).Select(g => g.ToPollGroup()));
+                    var groupList = m.PollGroups.Where(g => g.Enabled).Select(g => g.ToPollGroup()).ToList();
+                    var index = 0;
+                    if (allDevices)
+                    {
+                        // The poll groups belong to the master's connection, which may not be any device's.
+                        var mc = ProjectOptions.Lookup(() => m.Connection is { } n ? project.GetConnection(n) : project.DefaultConnection())
+                            ?? throw new UsageException($"The project has {project.Connections.Count} connections and the master names none, so --groups doesn't know where to poll.");
+                        index = targets.FindIndex(t => connectionOf.TryGetValue(t.Target.Master, out var cn) && cn.Equals(mc.Name, StringComparison.OrdinalIgnoreCase));
+                        if (index < 0)
+                        {
+                            var master = OpenConnection(mc);
+                            var target = new MasterTarget { Master = master, Unit = 1, Project = project, Logger = shared is null ? null : new MasterTrafficLog(master, shared, mc.Name) };
+                            targets.Add((target, $"Poll groups ({mc.Describe()})", null, [], groupList.Count > 0 ? groupList.Min(g => g.Interval) : TimeSpan.FromSeconds(1)));
+                            index = targets.Count - 1;
+                        }
+                    }
+                    targets[index].Groups.AddRange(groupList);
                 }
                 if (targets.All(t => t.Map is null && t.Groups.Count == 0))
                     throw new UsageException("Nothing to poll: give --profile, a --device with a profile, or --groups.");
@@ -463,7 +489,7 @@ internal static class ProjectCommand
             }
             finally
             {
-                foreach (var master in targets.Select(t => t.Target.Master).Distinct())
+                foreach (var master in targets.Select(t => t.Target.Master).Concat(pending).Distinct())
                     await master.DisposeAsync();
                 foreach (var t in targets) { t.Target.Logger?.Dispose(); t.Target.Log?.Dispose(); }
                 shared?.Dispose();

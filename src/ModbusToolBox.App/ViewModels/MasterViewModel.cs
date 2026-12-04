@@ -246,16 +246,31 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
         if (value is not null) TagProfile = $"{ProfileLibrary.Scheme}{value.Id}";
     }
 
+    /// <summary>Only these points of the profile (a project device's point list); null for every readable point.</summary>
+    public IReadOnlyList<string>? TagPoints { get; set; }
+
     // A library reference typed or opened from a project shows in the dropdown too; a file clears it.
     partial void OnTagProfileChanged(string value)
     {
+        // A point list belongs to the profile it was made for.
+        TagPoints = null;
         var id = value.Trim() is var t && t.StartsWith(ProfileLibrary.Scheme, StringComparison.OrdinalIgnoreCase) ? t[ProfileLibrary.Scheme.Length..] : null;
         var match = id is null ? null : TagLibrary.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
         if (!ReferenceEquals(match, SelectedTagLibrary)) SelectedTagLibrary = match;
     }
 
-    partial void OnTagUnitChanged(int value) => PushGroups();
-    partial void OnTagIntervalMsChanged(int value) => PushGroups();
+    // Unit and interval apply at once, and are what a saved project gets.
+    partial void OnTagUnitChanged(int value)
+    {
+        if (TagMapSettings is { } s && value is >= 0 and <= 255) TagMapSettings = s with { Unit = value };
+        PushGroups();
+    }
+
+    partial void OnTagIntervalMsChanged(int value)
+    {
+        if (TagMapSettings is { } s && value >= 10) TagMapSettings = s with { IntervalMs = value };
+        PushGroups();
+    }
 
     /// <summary>Loads <see cref="TagProfile"/> as the tag map: its readable points are polled in as few reads as the limits allow.</summary>
     [RelayCommand]
@@ -267,13 +282,14 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
             if (TagUnit is < 0 or > 255) throw new FormatException("Unit must be 0–255.");
             if (TagIntervalMs < 10) throw new FormatException("Interval must be at least 10 ms.");
             var profile = ProfileLibrary.Resolve(TagProfile.Trim());
-            var map = TagMap.FromProfile(profile);
+            var map = TagMap.FromProfile(profile, TagPoints);
             _tagMap = map;
             Tags.Clear();
             foreach (var p in map.Points) Tags.Add(new TagRow(p, WriteTag));
             TagMapName = profile.Name;
             TagMapSettings = (TagProfile.Trim(), TagUnit, TagIntervalMs);
-            TagStatus = $"{profile.Name}: {map.Points.Count} point(s) in {map.Blocks.Count} read(s), unit {TagUnit}.{(IsConnected ? "" : " Connect to read them.")}";
+            var of = TagPoints is { Count: > 0 } ? $" of {profile.Points.Count}" : "";
+            TagStatus = $"{profile.Name}: {map.Points.Count}{of} point(s) in {map.Blocks.Count} read(s), unit {TagUnit}.{(IsConnected ? "" : " Connect to read them.")}";
             PushGroups();
         }
         catch (Exception ex) when (ex is FormatException or IOException or System.Text.Json.JsonException or KeyNotFoundException)
@@ -285,6 +301,8 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     public void ClearTagMap()
     {
+        // Clearing the profile too says "no tag map" when a project is saved (a profile that failed to load keeps its device).
+        TagProfile = "";
         _tagMap = null;
         Tags.Clear();
         TagMapName = null;
@@ -309,15 +327,26 @@ public sealed partial class MasterViewModel : ObservableObject, IAsyncDisposable
 
     private void WriteTag(TagRow row, string text) => _ = WriteTagAsync(row, text);
 
+    /// <summary>
+    /// The value in an edited tag, without what the display adds: the unit, an enum's "Label (n)" and named bits'
+    /// " [A, B]". Text points are written exactly as typed.
+    /// </summary>
+    internal static string ValueToWrite(PointDefinition p, string text)
+    {
+        var value = text.Trim();
+        if (p.Type == ValueFormat.Ascii && !p.IsBit) return value;
+        if (p.Bits is { Count: > 0 } && value.EndsWith(']') && value.LastIndexOf('[') is > 0 and var bracket) value = value[..bracket].Trim();
+        if (p.Unit is { Length: > 0 } u && value.EndsWith(u, StringComparison.Ordinal)) value = value[..^u.Length].Trim();
+        if (p.Enum is { Count: > 0 } && value.EndsWith(')') && value.LastIndexOf('(') is > 0 and var open) value = value[(open + 1)..^1];
+        return value;
+    }
+
     /// <summary>Writes an edited tag: the text may be a value with or without its unit, an enum label, ON/OFF or text.</summary>
     internal async Task WriteTagAsync(TagRow row, string text)
     {
         if (Master is not { } master) { TagStatus = "Connect first to write."; return; }
         var p = row.Point;
-        var value = text.Trim();
-        if (p.Unit is { Length: > 0 } u && value.EndsWith(u, StringComparison.Ordinal)) value = value[..^u.Length].Trim();
-        // "Running (1)" as shown for enums: the number in brackets.
-        if (value.EndsWith(')') && value.LastIndexOf('(') is > 0 and var open) value = value[(open + 1)..^1];
+        var value = ValueToWrite(p, text);
         try
         {
             var request = TagMap.BuildWrite(p, value);
