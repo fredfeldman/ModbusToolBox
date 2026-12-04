@@ -72,7 +72,9 @@ public partial class MainWindow : Window
         }
         finally
         {
-            Close();
+            // Close again once this close has finished: when nothing was open, DisposeAsync completes synchronously
+            // and calling Close() inside OnClosing throws ("…while a Window is closing").
+            _ = Dispatcher.BeginInvoke(Close);
         }
     }
 }
