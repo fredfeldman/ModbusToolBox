@@ -99,6 +99,7 @@ public sealed class ModbusMaster(IModbusTransport transport, FramingMode framing
     private readonly SemaphoreSlim _lock = new(1, 1);
     private ushort _transactionId;
     private long _lastActivityUs;
+    private bool _disposed;
 
     public IModbusTransport Transport { get; } = transport;
     public FramingMode Framing { get; } = framing;
@@ -177,6 +178,9 @@ public sealed class ModbusMaster(IModbusTransport transport, FramingMode framing
             Outcome = TransactionOutcome.Timeout,
         };
 
+        // Disposed (disconnected) while this transaction waited or retried: don't open the link again.
+        if (Volatile.Read(ref _disposed))
+            return result with { Outcome = TransactionOutcome.TransportError, Error = $"{Transport.Description} was closed." };
         try
         {
             if (!Transport.IsOpen) await Transport.OpenAsync(ct).ConfigureAwait(false);
@@ -317,9 +321,15 @@ public sealed class ModbusMaster(IModbusTransport transport, FramingMode framing
             throw new ModbusTransactionException(t);
     }
 
+    /// <summary>
+    /// Closes the link. A transaction still running (a write sent just before disconnecting) ends with a transport
+    /// error rather than an exception; the lock isn't disposed under it.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
+        // The SemaphoreSlim is left undisposed on purpose: it holds no OS handle, and disposing it under a running
+        // or queued transaction would throw from its Release or leave the waiter hanging.
+        Volatile.Write(ref _disposed, true);
         await Transport.DisposeAsync().ConfigureAwait(false);
-        _lock.Dispose();
     }
 }

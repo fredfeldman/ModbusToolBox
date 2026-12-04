@@ -171,7 +171,10 @@ public sealed class Poller(ModbusMaster master) : IAsyncDisposable
         foreach (var handler in Polled.GetInvocationList().Cast<Action<PollResult>>())
         {
             try { handler(result); }
-            catch (Exception ex) { HandlerFailed?.Invoke(ex); }
+            catch (Exception ex)
+            {
+                try { HandlerFailed?.Invoke(ex); } catch (Exception) { /* a failing error handler mustn't stop polling either */ }
+            }
         }
     }
 

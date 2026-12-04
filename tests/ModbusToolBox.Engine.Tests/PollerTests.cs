@@ -90,6 +90,7 @@ public class PollerTests
         poller.Polled += _ => throw new InvalidOperationException("broken view");
         poller.Polled += _ => Interlocked.Increment(ref good);
         poller.HandlerFailed += _ => Interlocked.Increment(ref failures);
+        poller.HandlerFailed += _ => throw new InvalidOperationException("broken error log"); // doesn't stop polling either
         poller.SetGroups([new PollGroup { Count = 1, Interval = TimeSpan.FromMilliseconds(30) }]);
         poller.Start();
         await Task.Delay(300);

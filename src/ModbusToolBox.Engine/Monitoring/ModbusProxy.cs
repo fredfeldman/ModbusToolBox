@@ -176,7 +176,8 @@ public sealed class ModbusProxy(BusMonitor monitor)
 
     private static FrameFormat Format(FramingMode m) => m switch { FramingMode.Rtu => FrameFormat.Rtu, FramingMode.Ascii => FrameFormat.Ascii, _ => FrameFormat.Tcp };
 
-    private async Task ServeAsync(IModbusTransport master, FramingMode masterFraming, SerialTiming? timing, Func<byte, Downstream?> route, CancellationToken ct,
+    /// <summary>Serves one master link; returns why it closed on its own, or null when stopped.</summary>
+    private async Task<string?> ServeAsync(IModbusTransport master, FramingMode masterFraming, SerialTiming? timing, Func<byte, Downstream?> route, CancellationToken ct,
         long? connectedUs = null)
     {
         var parser = NewParser(masterFraming, timing, FrameDirection.Request);
@@ -201,21 +202,23 @@ public sealed class ModbusProxy(BusMonitor monitor)
                     try { chunk = await master.ReceiveAsync(idle.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
-                        if (await HandleAsync(rtu.CheckIdle(MonotonicClock.NowUs)).ConfigureAwait(false)) return;
+                        if (await HandleAsync(rtu.CheckIdle(MonotonicClock.NowUs)).ConfigureAwait(false)) return null;
                         continue;
                     }
                 }
                 else chunk = await master.ReceiveAsync(ct).ConfigureAwait(false);
 
-                if (await HandleAsync(parser.Feed(chunk.Data, chunk.TimestampUs)).ConfigureAwait(false)) return;
+                if (await HandleAsync(parser.Feed(chunk.Data, chunk.TimestampUs)).ConfigureAwait(false)) return null;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (TransportClosedException ex) when (!ct.IsCancellationRequested) { return ex.Message; }
         catch (TransportClosedException) { }
         finally
         {
             Monitor.AddEvent(conversation, $"Master disconnected: {master.Description}", CaptureClock.NowUs);
         }
+        return null;
 
         // Returns true when a fault closed the master's connection.
         async Task<bool> HandleAsync(IReadOnlyList<FramingEvent> events)
@@ -279,7 +282,7 @@ public sealed class ModbusProxy(BusMonitor monitor)
                 }
                 if (result.Error is { } error && !GatewayExceptions)
                 {
-                    Monitor.ExpireRequest(conversation, reqRecord, $"Not forwarded: {error}", CaptureClock.NowUs);
+                    Monitor.ExpireRequest(conversation, reqRecord, result.Sent ? $"No reply: {error}" : $"Not forwarded: {error}", CaptureClock.NowUs);
                     return false;
                 }
                 if (broadcast)
@@ -289,7 +292,15 @@ public sealed class ModbusProxy(BusMonitor monitor)
                         : "Broadcast forwarded; no reply [MB-SL].");
                     return false;
                 }
-                if (result.Error is { } openError)
+                if (result.Error is { } lostError && result.Sent)
+                {
+                    // Forwarded, but the device's link closed before it answered: the device failed to respond.
+                    Monitor.AddIssue(reqRecord, $"Forwarded, but no reply: {lostError}. Answered exception 0B Gateway Target Device Failed to Respond [MB-AP §7].");
+                    replyPdu = LocalException(ExceptionCode.GatewayTargetDeviceFailedToRespond);
+                    forwarded = false;
+                    localName = "gateway → master";
+                }
+                else if (result.Error is { } openError)
                 {
                     Monitor.AddIssue(reqRecord, $"Not forwarded: {openError}. Answered exception 0A Gateway Path Unavailable [MB-AP §7].");
                     replyPdu = LocalException(ExceptionCode.GatewayPathUnavailable);
@@ -366,7 +377,8 @@ public sealed class ModbusProxy(BusMonitor monitor)
         public IPEndPoint? Remote => (_link as TcpTransport)?.RemoteEndPoint;
         public IPEndPoint? Local => (_link as TcpTransport)?.LocalEndPoint;
 
-        public sealed record Result(ModbusFrame? Reply, IReadOnlyList<FramingEvent> Others, string? Error);
+        /// <param name="Sent">The request reached the device's link (an <paramref name="Error"/> then came while waiting).</param>
+        public sealed record Result(ModbusFrame? Reply, IReadOnlyList<FramingEvent> Others, string? Error, bool Sent = false);
 
         public async Task<Result> ExchangeAsync(ModbusFrame request, byte[]? passthrough, bool expectReply, TimeSpan timeout, TimeSpan broadcastWait, CancellationToken ct)
         {
@@ -440,7 +452,7 @@ public sealed class ModbusProxy(BusMonitor monitor)
                 {
                     others.AddRange(parser.Flush(MonotonicClock.NowUs));
                     await _link.CloseAsync().ConfigureAwait(false);
-                    return new Result(null, others, ex.Message);
+                    return new Result(null, others, ex.Message, Sent: true);
                 }
             }
             finally

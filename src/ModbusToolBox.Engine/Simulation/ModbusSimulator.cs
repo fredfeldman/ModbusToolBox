@@ -47,13 +47,14 @@ public sealed class SimulatorEndpoint : IAsyncDisposable
     private readonly Func<Task> _cleanup;
     private int _stopped;
 
+    /// <param name="run">The serving loop; a <see cref="Task{String}"/> may return why it ended on its own (a closed port).</param>
     internal SimulatorEndpoint(string description, IPEndPoint? local, Task run, CancellationTokenSource cts, Func<Task> cleanup)
     {
         Description = description;
         LocalEndPoint = local;
-        Completion = run;
         _cts = cts;
         _cleanup = cleanup;
+        Completion = TrackAsync(run);
     }
 
     public string Description { get; }
@@ -62,6 +63,27 @@ public sealed class SimulatorEndpoint : IAsyncDisposable
 
     /// <summary>Completes when the endpoint stops (after <see cref="StopAsync"/>, or when a serial port fails).</summary>
     public Task Completion { get; }
+
+    /// <summary><see cref="StopAsync"/> was called; otherwise a completed endpoint stopped on its own.</summary>
+    public bool StopRequested => Volatile.Read(ref _stopped) == 1;
+
+    /// <summary>Why the endpoint stopped on its own (the link closed, an error), once <see cref="Completion"/> is done.</summary>
+    public string? StopReason { get; private set; }
+
+    private async Task TrackAsync(Task run)
+    {
+        try
+        {
+            if (run is Task<string?> withReason) StopReason = await withReason.ConfigureAwait(false);
+            else await run.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!StopRequested)
+        {
+            StopReason = $"{ex.GetType().Name}: {ex.Message}";
+            throw;
+        }
+        if (!StopRequested) StopReason ??= "the link closed";
+    }
 
     public async Task StopAsync()
     {
@@ -439,6 +461,14 @@ public sealed class ModbusSimulator
         }
     }
 
+    private static SimulatorActivity InternalError(ModbusFrame frame, string link, Exception ex) =>
+        new(ActivityKind.Request, frame.TimestampUs, link)
+        {
+            UnitId = frame.UnitId,
+            RequestAdu = frame.Raw,
+            Note = $"Internal error, no reply: {ex.GetType().Name}: {ex.Message}",
+        };
+
     private int? IdleDisconnectSeconds()
     {
         var values = _devices.Values.Select(d => d.Profile.GetQuirk(QuirkKind.IdleDisconnect)?.Value).Where(v => v > 0).ToList();
@@ -456,9 +486,9 @@ public sealed class ModbusSimulator
 
     /// <summary>
     /// Serves requests arriving on one link (a serial port, or one accepted TCP connection) until the
-    /// link closes or <paramref name="ct"/> is cancelled.
+    /// link closes or <paramref name="ct"/> is cancelled. Returns why the link closed, or null when it was stopped.
     /// </summary>
-    public async Task RunAsync(IModbusTransport link, FramingMode framing, SerialTiming? timing = null, CancellationToken ct = default)
+    public async Task<string?> RunAsync(IModbusTransport link, FramingMode framing, SerialTiming? timing = null, CancellationToken ct = default)
     {
         var parser = NewParser(framing, timing);
         var canClose = link is TcpServerConnection;
@@ -485,7 +515,7 @@ public sealed class ModbusSimulator
                             Note = $"Quirk: connection closed after {idleSeconds} s without a request.",
                         });
                         await link.CloseAsync().ConfigureAwait(false);
-                        return;
+                        return null;
                     }
                 }
                 else if (parser is RtuStreamParser rtu && timing is not null)
@@ -499,7 +529,7 @@ public sealed class ModbusSimulator
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
-                        if (await ProcessAsync(rtu.CheckIdle(MonotonicClock.NowUs)).ConfigureAwait(false)) return;
+                        if (await ProcessAsync(rtu.CheckIdle(MonotonicClock.NowUs)).ConfigureAwait(false)) return null;
                         continue;
                     }
                 }
@@ -507,11 +537,13 @@ public sealed class ModbusSimulator
 
                 var events = new List<FramingEvent>(parser.Feed(chunk.Data, chunk.TimestampUs));
                 if (link.IsDatagram) events.AddRange(parser.Flush(chunk.TimestampUs));
-                if (await ProcessAsync(events).ConfigureAwait(false)) return;
+                if (await ProcessAsync(events).ConfigureAwait(false)) return null;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (TransportClosedException ex) when (!ct.IsCancellationRequested) { return ex.Message; }
         catch (TransportClosedException) { }
+        return null;
 
         // Returns true when the link was closed by a fault.
         async Task<bool> ProcessAsync(IReadOnlyList<FramingEvent> events)
@@ -531,7 +563,17 @@ public sealed class ModbusSimulator
                 }
                 if (ev is not FrameReceived { Frame: var frame }) continue;
 
-                var plan = Handle(frame, framing, name, canClose, session);
+                ReplyPlan plan;
+                try
+                {
+                    plan = Handle(frame, framing, name, canClose, session);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // One bad request (a failing profile rule) mustn't stop the link for every later request.
+                    Raise(InternalError(frame, name, ex));
+                    continue;
+                }
                 foreach (var (delay, data) in plan.Steps)
                 {
                     if (delay > TimeSpan.Zero) await Task.Delay(delay, ct).ConfigureAwait(false);
@@ -716,12 +758,7 @@ public sealed class ModbusSimulator
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         // One bad request mustn't stop the endpoint for everyone.
-                        Raise(new SimulatorActivity(ActivityKind.Request, now, peer)
-                        {
-                            UnitId = frame.UnitId,
-                            RequestAdu = frame.Raw,
-                            Note = $"Internal error, no reply: {ex.GetType().Name}: {ex.Message}",
-                        });
+                        Raise(InternalError(frame, peer, ex));
                         continue;
                     }
                     try
@@ -735,6 +772,16 @@ public sealed class ModbusSimulator
                     catch (Exception) when (cts.IsCancellationRequested)
                     {
                         return;
+                    }
+                    catch (SocketException ex)
+                    {
+                        // The sender can't be reached any more (route gone, ICMP unreachable): only its reply is lost.
+                        Raise(new SimulatorActivity(ActivityKind.Request, MonotonicClock.NowUs, peer)
+                        {
+                            UnitId = frame.UnitId,
+                            RequestAdu = frame.Raw,
+                            Note = $"Reply not sent: {ex.Message}",
+                        });
                     }
                 }
             }

@@ -124,6 +124,12 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
                 _ => await sim.StartSerialAsync(Link.ToSerialSettings(), Link.Framing),
             };
             _endpoints.Add(endpoint);
+            EndpointWatch.OnStoppedByItself(endpoint, _ui, async reason =>
+            {
+                if (!_endpoints.Contains(endpoint)) return;
+                await StopAsync();
+                Status = $"Stopped: {endpoint.Description}: {reason}.";
+            });
             ListeningPort = endpoint.LocalEndPoint?.Port;
             _simulator = sim;
             UnitIds.Clear();

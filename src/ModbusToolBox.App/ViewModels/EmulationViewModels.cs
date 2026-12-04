@@ -277,6 +277,16 @@ public sealed partial class EmulationViewModel : ObservableObject, IAsyncDisposa
                 foreach (var (def, device) in e.Devices)
                     Devices.Add(new EmulatedDeviceViewModel(e, def, device));
             runner.Activity += (run, a) => _ui.Post(() => OnActivity(run, a));
+            foreach (var e in runner.Endpoints)
+            {
+                EndpointWatch.OnStoppedByItself(e.Endpoint, _ui, async reason =>
+                {
+                    if (_runner != runner) return;
+                    // Other endpoints of the plant keep serving; when none is left, the plant has stopped.
+                    if (runner.Endpoints.All(x => x.Endpoint.Completion.IsCompleted)) await StopAsync();
+                    Status = $"Stopped: {e.Endpoint.Description}: {reason}.";
+                });
+            }
             SelectedDevice = Devices.FirstOrDefault();
             IsRunning = true;
             Status = $"Running {plant.Name ?? "plant"}: {string.Join("; ", runner.Endpoints.Select(e => e.Endpoint.Description))}; {Devices.Count} device(s).";

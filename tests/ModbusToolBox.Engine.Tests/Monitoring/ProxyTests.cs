@@ -128,4 +128,34 @@ public class ProxyTests
         await WaitFor(() => Frames(monitor).Any(f => f.Issues.Any(i => i.StartsWith("Not forwarded"))));
         Assert.Equal(1, monitor.Statistics.NoReply);
     }
+
+    [Fact]
+    public async Task Gateway_answers_0B_when_the_device_hangs_up_after_the_request()
+    {
+        // A device that takes the request and closes the connection without answering.
+        var device = new TcpListener(IPAddress.Loopback, 0);
+        device.Start();
+        var hangUp = Task.Run(async () =>
+        {
+            using var c = await device.AcceptTcpClientAsync();
+            var buffer = new byte[260];
+            _ = await c.GetStream().ReadAsync(buffer);
+        });
+        try
+        {
+            var monitor = new BusMonitor();
+            var proxy = new ModbusProxy(monitor);
+            await using var gw = proxy.StartGateway(Loopback, [new GatewayRoute(1, 10, ProxyTarget.Tcp("127.0.0.1", ((IPEndPoint)device.LocalEndpoint).Port))]);
+            await using var master = new ModbusMaster(new TcpTransport("127.0.0.1", gw.Port), FramingMode.Tcp, Options with { ResponseTimeout = TimeSpan.FromSeconds(3) });
+
+            var t = await master.ExecuteAsync(1, new ReadRegistersRequest(FunctionCode.ReadHoldingRegisters, 0, 1));
+            Assert.Equal(ExceptionCode.GatewayTargetDeviceFailedToRespond, Assert.IsType<ExceptionResponse>(t.Response).Code);
+            await WaitFor(() => Frames(monitor).Any(f => f.Issues.Any(i => i.StartsWith("Forwarded, but no reply"))));
+        }
+        finally
+        {
+            device.Stop();
+            await hangUp;
+        }
+    }
 }

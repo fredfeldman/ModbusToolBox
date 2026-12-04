@@ -277,12 +277,31 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
             }
             IsRunning = true;
             _refresh = new Timer(_ => _ui.Post(UpdateStatistics), null, 500, 500);
+            WatchForStop();
         }
         catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException
                                        or InvalidOperationException or ArgumentException)
         {
             Status = $"Start failed: {ex.Message}";
             await StopCoreAsync();
+        }
+    }
+
+    /// <summary>A serial port that goes away, or a proxy that fails, stops the tab with the reason instead of showing it running.</summary>
+    private void WatchForStop()
+    {
+        var endpoint = _proxyEndpoint;
+        var run = _run;
+        var cts = _cts;
+        if (endpoint is not null) EndpointWatch.OnStoppedByItself(endpoint, _ui, StoppedAsync);
+        else if (Mode == MonitorMode.Serial && run is not null && cts is not null)
+            EndpointWatch.OnStoppedByItself(run, () => cts.IsCancellationRequested, _ui, StoppedAsync);
+
+        async Task StoppedAsync(string reason)
+        {
+            if (!IsRunning || _proxyEndpoint != endpoint || _run != run) return;
+            await StopAsync();
+            Status = $"Stopped: {reason}. {_all.Count} record(s).";
         }
     }
 

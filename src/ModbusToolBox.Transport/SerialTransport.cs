@@ -101,18 +101,20 @@ public sealed class SerialTransport(SerialSettings settings) : ChannelTransport
         CompleteReceive($"{Description} closed.");
     }
 
-    public override ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
+    public override async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
     {
         var port = _port ?? throw new TransportClosedException($"{Description} is not open.");
+        var bytes = data.ToArray();
         try
         {
-            port.Write(data.ToArray(), 0, data.Length);
+            // SerialPort.Write blocks until the driver takes the bytes (up to WriteTimeout when flow control holds
+            // them back), so it runs off the caller's thread: the app sends from its UI thread.
+            await Task.Run(() => port.Write(bytes, 0, bytes.Length), ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or ObjectDisposedException)
         {
             throw new TransportClosedException($"{Description}: send failed: {ex.Message}", ex);
         }
-        return ValueTask.CompletedTask;
     }
 
     public override void DiscardInput()

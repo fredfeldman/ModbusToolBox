@@ -22,6 +22,32 @@ public sealed class ImmediateDispatcher : IUiDispatcher
     public void Post(Action action) => action();
 }
 
+/// <summary>Tells a tab when something it started stops without being asked (a serial port unplugged, an error).</summary>
+public static class EndpointWatch
+{
+    /// <summary>Calls <paramref name="stopped"/> on the UI thread with the reason when the endpoint stops on its own.</summary>
+    public static void OnStoppedByItself(SimulatorEndpoint endpoint, IUiDispatcher ui, Func<string, Task> stopped) =>
+        _ = WatchAsync(endpoint.Completion, () => endpoint.StopRequested, () => endpoint.StopReason, ui, stopped);
+
+    /// <summary>The same for a plain task: <paramref name="wasStopped"/> says whether the tab stopped it itself.</summary>
+    public static void OnStoppedByItself(Task run, Func<bool> wasStopped, IUiDispatcher ui, Func<string, Task> stopped) =>
+        _ = WatchAsync(run, wasStopped, () => null, ui, stopped);
+
+    private static async Task WatchAsync(Task run, Func<bool> wasStopped, Func<string?> reason, IUiDispatcher ui, Func<string, Task> stopped)
+    {
+        string? error = null;
+        try { await run.ConfigureAwait(false); }
+        catch (Exception ex) { error = ex.Message; }
+        if (wasStopped()) return;
+        var why = reason() ?? error ?? "the link closed";
+        ui.Post(async () =>
+        {
+            try { await stopped(why); }
+            catch (Exception) { /* the tab is already stopping; nothing more to report */ }
+        });
+    }
+}
+
 /// <summary>A labelled value for combo boxes.</summary>
 public sealed record Choice<T>(string Label, T Value)
 {

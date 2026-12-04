@@ -93,10 +93,33 @@ public sealed partial class DiscoveryViewModel : ObservableObject, IAsyncDisposa
     [RelayCommand]
     public void Stop() => _cts?.Cancel();
 
+    /// <summary>Cancels a running discovery and waits until it has let go of its port or connection.</summary>
+    public async Task StopAsync()
+    {
+        _cts?.Cancel();
+        await _running;
+    }
+
+    private Task _running = Task.CompletedTask;
+
     [RelayCommand]
     public async Task StartAsync()
     {
         if (IsRunning) return;
+        var done = new TaskCompletionSource();
+        _running = done.Task;
+        try
+        {
+            await RunAsync();
+        }
+        finally
+        {
+            done.TrySetResult();
+        }
+    }
+
+    private async Task RunAsync()
+    {
         Results.Clear();
         Report = "";
         Progress = 0;
@@ -225,9 +248,5 @@ public sealed partial class DiscoveryViewModel : ObservableObject, IAsyncDisposa
                  $"{report.Tables.Sum(t => t.Ranges.Count)} readable range(s); {report.Requests} request(s).";
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _cts?.Cancel();
-        return ValueTask.CompletedTask;
-    }
+    public async ValueTask DisposeAsync() => await StopAsync();
 }

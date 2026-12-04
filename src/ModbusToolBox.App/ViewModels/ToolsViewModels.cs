@@ -347,10 +347,11 @@ public sealed class MainViewModel : IAsyncDisposable, System.ComponentModel.INot
 
     private void Changed(string name) => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
 
-    /// <summary>Stops everything that runs (master, simulator, emulation, monitor, tests) before another project is set up.</summary>
+    /// <summary>Stops everything that runs (master, discovery, simulator, emulation, monitor, tests) before another project is set up.</summary>
     private async Task StopAllAsync()
     {
         await Master.DisconnectAsync();
+        await Discovery.StopAsync();
         await Simulator.StopAsync();
         await Emulation.StopAsync();
         await Monitor.StopAsync();

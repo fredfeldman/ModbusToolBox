@@ -231,4 +231,46 @@ public sealed class SimulatorIntegrationTests
         Assert.Equal(new ushort[] { 42 }, await rig.Master.ReadHoldingRegistersAsync(1, 0, 1));
         Assert.Equal(new ushort[] { 42 }, await rig.Master.ReadHoldingRegistersAsync(1, 0, 1));
     }
+
+    [Fact]
+    public async Task A_serial_endpoint_that_loses_its_port_says_why()
+    {
+        var (a, b) = PipeTransport.CreatePair();
+        var sim = new ModbusSimulator();
+        sim.AddDevice(1);
+        var ep = await sim.StartAsync(b, FramingMode.Rtu, Timing);
+        await a.OpenAsync();
+
+        await b.CloseAsync(); // the adapter is unplugged
+        await ep.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(ep.StopRequested);
+        Assert.Contains("closed", ep.StopReason);
+        await ep.StopAsync();
+
+        // Stopped on purpose: no reason to report.
+        var (_, d) = PipeTransport.CreatePair();
+        var stopped = await sim.StartAsync(d, FramingMode.Rtu, Timing);
+        await stopped.StopAsync();
+        Assert.True(stopped.StopRequested);
+        Assert.Null(stopped.StopReason);
+    }
+
+    [Fact]
+    public async Task Disposing_the_master_during_a_transaction_ends_it_with_a_transport_error()
+    {
+        await using var rig = await Start(Link.Tcp, FramingMode.Tcp, Options with { ResponseTimeout = TimeSpan.FromSeconds(2), Retries = 2 });
+        await rig.Master.ReadHoldingRegistersAsync(1, 0, 1); // connected
+        rig.Sim.Faults.Add(FaultRule.Parse("delay=1000"));
+
+        var write = rig.Master.ExecuteAsync(1, new WriteSingleRegisterRequest(0, 5));
+        await Task.Delay(100);
+        await rig.Master.DisposeAsync(); // Disconnect pressed while the write waits for its reply
+
+        var t = await write.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(TransactionOutcome.TransportError, t.Outcome);
+        // Retries and later requests don't open the link again.
+        var later = await rig.Master.ExecuteAsync(1, new ReadRegistersRequest(FunctionCode.ReadHoldingRegisters, 0, 1));
+        Assert.Equal(TransactionOutcome.TransportError, later.Outcome);
+        Assert.False(rig.Master.Transport.IsOpen);
+    }
 }
