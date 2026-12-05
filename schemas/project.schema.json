@@ -343,6 +343,15 @@
           "items": {
             "type": "string"
           }
+        },
+        "sources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

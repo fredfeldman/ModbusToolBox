@@ -92,6 +92,7 @@ public sealed class DeviceRuntime : IFormulaContext
     double IFormulaContext.StateSeconds => (_clockUs() - _stateEnteredUs) / 1e6;
     double IFormulaContext.Value => _writtenValue;
     double IFormulaContext.Random() => _random.NextDouble();
+    double IFormulaContext.Register(DataTable table, int address) => _data.Get(table, (ushort)address);
 
     // ---------------- request hooks (called by SimulatedDevice) ----------------
 

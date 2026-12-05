@@ -65,6 +65,7 @@
                         <DataGridTextColumn Header="Hex" Binding="{Binding Hex}" IsReadOnly="True" Width="70" />
                         <DataGridTextColumn Header="Value (edit to change)" Binding="{Binding Value, UpdateSourceTrigger=LostFocus}" Width="170" />
                         <DataGridCheckBoxColumn Header="In map" Binding="{Binding Exists, Mode=OneWay}" IsReadOnly="True" Width="60" />
+                        <DataGridTextColumn Header="Source" Binding="{Binding Source}" IsReadOnly="True" Width="200" />
                         <DataGridTextColumn Header="" Binding="{Binding Error}" IsReadOnly="True" Width="*" Foreground="{StaticResource ErrorBrush}" />
                     </DataGrid.Columns>
                 </DataGrid>
@@ -72,9 +73,30 @@
 
             <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
 
-            <!-- Faults -->
+            <!-- Value sources and faults -->
             <DockPanel Grid.Column="2">
-                <TextBlock DockPanel.Dock="Top" Text="Fault injection" Style="{StaticResource SectionTitle}" Margin="0,4,0,4" />
+                <TextBlock DockPanel.Dock="Top" Text="Value sources" Style="{StaticResource SectionTitle}" Margin="0,4,0,4" />
+                <DockPanel DockPanel.Dock="Top">
+                    <Button DockPanel.Dock="Right" Content="Add" Command="{Binding AddSourceCommand}" Margin="0,2,0,2" />
+                    <TextBox Text="{Binding NewSource, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}" />
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="{Binding SourceError}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap" />
+                <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,0,0,4"
+                           Text="table:address[-end]=source, table hr, ir, coil or di. Source: counter|ramp|sine|random[,min=N][,max=N][,period=MS], or a formula with t, value, hr(n), ir(n), coil(n), di(n), s16(), rand() …, e.g. hr:1=hr(0) / 10." />
+                <ListBox DockPanel.Dock="Top" ItemsSource="{Binding Sources}" FontFamily="{StaticResource Mono}" MaxHeight="110">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="✕" MinWidth="0" Padding="5,0" Margin="8,0,0,0"
+                                        Command="{Binding DataContext.RemoveSourceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}" />
+                                <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <TextBlock DockPanel.Dock="Top" Text="Fault injection" Style="{StaticResource SectionTitle}" Margin="0,8,0,4" />
                 <DockPanel DockPanel.Dock="Top">
                     <Button DockPanel.Dock="Right" Content="Add" Command="{Binding AddFaultCommand}" Margin="0,2,0,2" />
                     <TextBox Text="{Binding NewFault, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}" />

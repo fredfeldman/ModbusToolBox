@@ -186,6 +186,11 @@ public sealed class ProjectFileTests : IDisposable
 
         var badPoint = p with { Devices = [new ProjectDevice { Name = "x", Profile = "library:generic-vfd", Points = ["Nope"] }], Tests = null };
         Assert.Contains(ProjectChecker.Check(badPoint), i => i.IsError && i.Message.Contains("'Nope'", StringComparison.Ordinal));
+
+        var sources = p with { Tests = null, Simulator = new ProjectSimulator { Sources = ["hr:0=sine", "hr:1=nope("] } };
+        var checkedSources = ProjectChecker.Check(sources);
+        Assert.Contains(checkedSources, i => !i.IsError && i.Message == "Simulator source hr:0=sine: sine");
+        Assert.Contains(checkedSources, i => i.IsError && i.Message.StartsWith("Simulator source hr:1=nope(:", StringComparison.Ordinal));
     }
 
     [Fact]

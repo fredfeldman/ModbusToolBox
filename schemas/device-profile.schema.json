@@ -239,7 +239,8 @@
                   "counter",
                   "ramp",
                   "sine",
-                  "random"
+                  "random",
+                  "formula"
                 ]
               },
               "min": {
@@ -250,6 +251,12 @@
               },
               "periodMs": {
                 "type": "number"
+              },
+              "formula": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           }

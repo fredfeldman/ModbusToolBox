@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ModbusToolBox.Engine.Simulation;
 
 namespace ModbusToolBox.Engine.Emulation;
 
@@ -56,12 +57,20 @@ public interface IFormulaContext
     double Value { get; }
 
     double Random();
+
+    /// <summary>
+    /// The raw value of one address (0–65535; bits 0/1), for hr(), ir(), coil() and di(). Only device
+    /// profiles and the simulator have registers to read.
+    /// </summary>
+    double Register(DataTable table, int address) =>
+        throw new InvalidOperationException("hr(), ir(), coil() and di() only work in device profiles and the simulator.");
 }
 
 /// <summary>
 /// A compiled formula. Numbers, point names, <c>t</c> (seconds since start), <c>ts</c> (seconds in the current state), <c>value</c> (the value written),
 /// <c>+ - * / % ^</c>, comparisons, <c>&amp;&amp; || !</c>, <c>c ? a : b</c>, <c>state == "Running"</c>, and the
-/// functions min, max, abs, sqrt, sin, cos, round, floor, ceil, clamp, pow, if and rand. True is 1, false 0.
+/// functions min, max, abs, sqrt, sin, cos, round, floor, ceil, clamp, pow, if, rand, s16 and the raw-address
+/// reads hr(n), ir(n), coil(n) and di(n). True is 1, false 0.
 /// </summary>
 public sealed class Expression
 {
@@ -69,11 +78,13 @@ public sealed class Expression
 
     private readonly Node _root;
 
-    private Expression(string text, Node root, IReadOnlySet<string> names)
+    private Expression(string text, Node root, IReadOnlySet<string> names, IReadOnlySet<(DataTable, int)> registers, bool readsRegisters)
     {
         Text = text;
         _root = root;
         Names = names;
+        Registers = registers;
+        ReadsRegisters = readsRegisters;
     }
 
     public string Text { get; }
@@ -81,13 +92,19 @@ public sealed class Expression
     /// <summary>Point names the formula reads (not t, value or state).</summary>
     public IReadOnlySet<string> Names { get; }
 
+    /// <summary>Addresses read with hr(), ir(), coil() or di() and a constant address.</summary>
+    public IReadOnlySet<(DataTable Table, int Address)> Registers { get; }
+
+    /// <summary>True when the formula uses hr(), ir(), coil() or di() at all (also with a computed address).</summary>
+    public bool ReadsRegisters { get; }
+
     public double Evaluate(IFormulaContext context) => _root(context);
 
     public static Expression Parse(string text)
     {
         var parser = new Parser(text);
         var root = parser.ParseAll();
-        return new Expression(text, root, parser.Names);
+        return new Expression(text, root, parser.Names, parser.Registers, parser.ReadsRegisters);
     }
 
     public static bool TryParse(string text, out Expression? expression, out string? error)
@@ -109,7 +126,10 @@ public sealed class Expression
     private sealed class Parser(string text)
     {
         private int _pos;
+        private readonly HashSet<Node> _constants = [];
         public HashSet<string> Names { get; } = new(StringComparer.Ordinal);
+        public HashSet<(DataTable, int)> Registers { get; } = [];
+        public bool ReadsRegisters { get; private set; }
 
         public Node ParseAll()
         {
@@ -298,7 +318,7 @@ public sealed class Expression
                 if (digits.Length is 0 or > 15
                     || !long.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex))
                     throw Error($"bad hex number '{text[start.._pos]}' (1–15 hex digits)");
-                return _ => hex;
+                return Constant(hex);
             }
             while (_pos < text.Length && (char.IsDigit(text[_pos]) || text[_pos] == '.')) _pos++;
             if (_pos < text.Length && text[_pos] is 'e' or 'E')
@@ -309,7 +329,28 @@ public sealed class Expression
             }
             if (!double.TryParse(text.AsSpan(start, _pos - start), NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
                 throw Error($"bad number '{text[start.._pos]}'");
-            return _ => v;
+            return Constant(v);
+        }
+
+        private Node Constant(double v)
+        {
+            Node node = _ => v;
+            _constants.Add(node);
+            return node;
+        }
+
+        /// <summary>hr(n) and friends: the raw value at an address; NaN when the address isn't 0–65535.</summary>
+        private Node Register(string name, DataTable table, Node address)
+        {
+            ReadsRegisters = true;
+            if (_constants.Contains(address))
+            {
+                var a = address(null!);
+                if (a != Math.Floor(a) || a is < 0 or > 0xFFFF) throw Error($"{name}({a}): the address must be a whole number 0–65535");
+                Registers.Add((table, (int)a));
+                return c => c.Register(table, (int)a);
+            }
+            return c => address(c) is var x && x == Math.Floor(x) && x is >= 0 and <= 0xFFFF ? c.Register(table, (int)x) : double.NaN;
         }
 
         private string? StringLiteral()
@@ -369,6 +410,11 @@ public sealed class Expression
                 case "clamp": Count(3, 3); return c => Math.Clamp(a[0](c), a[1](c), Math.Max(a[1](c), a[2](c)));
                 case "if": Count(3, 3); return c => a[0](c) != 0 ? a[1](c) : a[2](c);
                 case "rand": Count(0, 0); return c => c.Random();
+                case "s16": Count(1, 1); return c => a[0](c) is var x && x >= 0x8000 && x <= 0xFFFF ? x - 0x10000 : x;
+                case "hr": Count(1, 1); return Register(name, DataTable.HoldingRegisters, a[0]);
+                case "ir": Count(1, 1); return Register(name, DataTable.InputRegisters, a[0]);
+                case "coil": Count(1, 1); return Register(name, DataTable.Coils, a[0]);
+                case "di": Count(1, 1); return Register(name, DataTable.DiscreteInputs, a[0]);
                 default: throw Error($"unknown function {name}()");
             }
         }

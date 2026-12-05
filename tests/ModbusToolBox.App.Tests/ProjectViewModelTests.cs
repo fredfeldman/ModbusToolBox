@@ -144,6 +144,8 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
         master.Log.Folder = Path.Combine(_dir, "logs");
         master.Log.MaxFiles = 4;
         var port = master.Link.Port;
+        _vm.Simulator.NewSource = "ir:0-3=sine,max=500,period=2000";
+        _vm.Simulator.AddSource();
 
         var path = Path.Combine(_dir, "bench.mbtb.json");
         Assert.Equal($"Saved {path}.", _vm.SaveProject(path));
@@ -159,6 +161,7 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
         Assert.Equal((10, 6), (saved.Master.PollGroups[0].Start, saved.Master.PollGroups[0].Count));
         Assert.Equal(("logs", 4, true), (saved.Log!.Folder, saved.Log.MaxFiles, saved.Log.Master)); // relative to the project
         Assert.Equal("library:generic-vfd", saved.Simulator!.Profile);
+        Assert.Equal(["ir:0-3=sine,min=0,max=500,period=2000"], saved.Simulator.Sources);
         Assert.DoesNotContain(ProjectChecker.Check(saved), i => i.IsError);
 
         var other = new MainViewModel(_ui);
@@ -174,6 +177,7 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
             Assert.True(other.Master.Log.Enabled);
             Assert.Equal(Path.Combine(_dir, "logs"), other.Master.Log.Folder);
             Assert.Equal("library:generic-vfd", other.Simulator.ProfilePath);
+            Assert.Equal("ir:0-3=sine,min=0,max=500,period=2000", Assert.Single(other.Simulator.Sources).ToString());
             Assert.False(other.Master.IsConnected);
             Assert.False(other.Simulator.IsRunning);
 

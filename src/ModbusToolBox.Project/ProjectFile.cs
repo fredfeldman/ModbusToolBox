@@ -502,6 +502,9 @@ public sealed record ProjectSimulator
 
     /// <summary>Faults in the simulator's syntax, e.g. exception=6,every=3.</summary>
     public List<string>? Faults { get; init; }
+
+    /// <summary>Value sources, e.g. hr:0=sine,max=1000,period=5000 or hr:1=hr(0) / 10.</summary>
+    public List<string>? Sources { get; init; }
 }
 
 /// <summary>The Emulation tab: a plant file, or one profile (or replay) on one listener.</summary>

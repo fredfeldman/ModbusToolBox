@@ -21,6 +21,7 @@ public sealed partial class SimPointRow(SimulatedDevice device, DataTable table,
 
     [ObservableProperty] private string _hex = "";
     [ObservableProperty] private string _error = "";
+    [ObservableProperty] private string _source = "";
 
     public string Value
     {
@@ -50,6 +51,7 @@ public sealed partial class SimPointRow(SimulatedDevice device, DataTable table,
     public void Refresh()
     {
         var v = device.Data.Get(table, Address);
+        Source = device.Data.GetSource(table, Address)?.ToString() ?? "";
         _updating = true;
         Hex = table is DataTable.Coils or DataTable.DiscreteInputs ? "" : $"{v:X4}";
         Value = v.ToString(CultureInfo.InvariantCulture);
@@ -81,6 +83,8 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
     [ObservableProperty] private string _status = "Stopped.";
     [ObservableProperty] private string _newFault = "exception=6,every=3";
     [ObservableProperty] private string _faultError = "";
+    [ObservableProperty] private string _newSource = "hr:0=sine,min=0,max=1000,period=10000";
+    [ObservableProperty] private string _sourceError = "";
     [ObservableProperty] private bool _logActivity = true;
     [ObservableProperty] private byte? _selectedUnit;
     [ObservableProperty] private DataTable _table = DataTable.HoldingRegisters;
@@ -93,6 +97,9 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
 
     public bool IsStopped => !IsRunning;
     public ObservableCollection<FaultRule> Faults { get; } = [];
+
+    /// <summary>Addresses that follow a function or formula, on every simulated unit.</summary>
+    public ObservableCollection<SourceRule> Sources { get; } = [];
     public ObservableCollection<byte> UnitIds { get; } = [];
     public ObservableCollection<SimPointRow> Points { get; } = [];
     public BoundedLog Activity { get; } = new(2000);
@@ -114,6 +121,8 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
             var sim = new ModbusSimulator { UnknownUnit = UnknownUnit, Roles = Link.IsTls ? Link.CreateRoles() : null };
             foreach (var u in units) sim.AddDevice(u, profile);
             foreach (var f in Faults) sim.Faults.Add(f);
+            foreach (var d in sim.Devices.Values)
+                foreach (var s in Sources) s.ApplyTo(d.Data);
             sim.Activity += a => _ui.Post(() => { if (LogActivity) Activity.Append(Describe(a)); });
 
             SimulatorEndpoint endpoint = Link.Kind switch
@@ -186,6 +195,39 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
         if (rule is null) return;
         Faults.Remove(rule);
         _simulator?.Faults.Remove(rule);
+    }
+
+    [RelayCommand]
+    public void AddSource()
+    {
+        try
+        {
+            var rule = SourceRule.Parse(NewSource);
+            Sources.Add(rule);
+            if (_simulator is not null)
+                foreach (var d in _simulator.Devices.Values) rule.ApplyTo(d.Data);
+            SourceError = "";
+            RefreshPoints();
+        }
+        catch (FormatException ex)
+        {
+            SourceError = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    public void RemoveSource(SourceRule? rule)
+    {
+        if (rule is null) return;
+        Sources.Remove(rule);
+        if (_simulator is not null)
+            foreach (var d in _simulator.Devices.Values)
+            {
+                rule.RemoveFrom(d.Data, d.Profile);
+                // A rule added earlier may cover some of the same addresses: it applies again.
+                foreach (var other in Sources) other.ApplyTo(d.Data);
+            }
+        RefreshPoints();
     }
 
     [RelayCommand]

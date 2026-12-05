@@ -180,6 +180,7 @@ public static class ProjectMapper
                     _ => "ignore",
                 },
                 Faults = sim.Faults.Count > 0 ? [.. sim.Faults.Select(f => f.ToString())] : null,
+                Sources = sim.Sources.Count > 0 ? [.. sim.Sources.Select(s => s.ToString())] : null,
             },
             Emulation = em.UsePlant
                 ? new ProjectEmulation { Plant = Rel(em.PlantPath) }
@@ -287,6 +288,8 @@ public static class ProjectMapper
             };
             sim.Faults.Clear();
             foreach (var f in s.Faults ?? []) sim.Faults.Add(FaultRule.Parse(f));
+            sim.Sources.Clear();
+            foreach (var v in s.Sources ?? []) sim.Sources.Add(SourceRule.Parse(v));
         });
 
         var em = vm.Emulation;

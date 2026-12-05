@@ -25,7 +25,9 @@ a TLS link in the app; TLS probing of port 802 in discovery; version 1.0.0, app 
 MSIX from `build/package.ps1`) and M10 (project files with the setup of every tab and paths relative to the
 project, `--project` on the CLI, `mbtb project new|show|check|schema`; a device profile as the Master tab's tag
 map and `read`/`write --point`, `mbtb poll`; register map CSV import/export, `mbtb map import|export` and in the
-profile editor; rolling JSON-lines traffic log for the master and the monitor, `--log`) implemented, 612 tests passing. The [MB-SEC] code has only been run against
+profile editor; rolling JSON-lines traffic log for the master and the monitor, `--log`) implemented, plus
+simulator value sources (counter, ramp, sine, random or a formula per address range, in the Simulator tab, `mbtb simulate --source`,
+project files and profile blocks), 649 tests passing. The [MB-SEC] code has only been run against
 our own TLS server, not a third-party device. The compliance check passes our simulator with 0 failures on TCP,
 RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
 third-party devices. Serial auto-detect is tested against a simulated mismatched line
@@ -37,8 +39,8 @@ was tried live on the loopback adapter only.
 The simulator runs
 on the first version of the device-profile schema (§3.3), with the generic device as the default
 profile. Serial code paths are tested over an in-memory pipe; the serial port itself is still untried
-on real hardware or a com0com pair. Not yet in M3: value scripts (functions only: counter, ramp, sine,
-random). Date: 2026-12-03.
+on real hardware or a com0com pair. Simulator values follow functions or formulas; the C# script hook
+(§3.3) is still deferred. Date: 2026-12-05.
 
 ---
 
@@ -141,6 +143,13 @@ Done in M9 (Modbus/TCP Security [MB-SEC]):
 ### 3.2 Slave (server) simulator
 - Simulate any number of slave IDs on serial, or Unit IDs behind one TCP server (multiple simultaneous TCP clients).
 - Four data tables per slave, editable live; values can follow functions (ramp, sine, random, counter) or a script.
+  Done: a value source per address range, `TABLE:ADDRESS[-END]=SOURCE` (tables hr, ir, coil, di), where SOURCE is
+  `counter|ramp|sine|random[,min=N][,max=N][,period=MS]` or a formula (§3.3 formula language) with `t`, `value`
+  (what was last written to the address), `hr(n)`, `ir(n)`, `coil(n)`, `di(n)` (raw values of other addresses) and
+  `s16()`. Set in the Simulator tab (applies live to every unit; the data grid shows each address's source), with
+  `mbtb simulate --source`, saved in project files, and as a block `source` in profiles (`kind: formula`). Worked out
+  on every read; a formula that reads its own address, directly or through others, sees the stored value there,
+  chains stop 32 deep, and a formula with no number (0/0, an address out of range) leaves the stored value.
 - Answers every FC in §3.1; FC08 counters and FC11/12 event log kept as [MB-SL] describes.
 - **Fault injection** (the main troubleshooting lever):
   - Return any exception code: 01 Illegal Function, 02 Illegal Data Address, 03 Illegal Data Value, 04 Server Device Failure, 05 Acknowledge, 06 Server Device Busy, 08 Memory Parity Error, 0A Gateway Path Unavailable, 0B Gateway Target Failed to Respond [MB-AP §7].
@@ -184,7 +193,7 @@ tested before the real hardware is on the bench, and field problems can be repro
 
 Done in M7:
 - Profile schema v2 (`schemas/device-profile.schema.json`, `schemas/plant.schema.json`, generated with `mbtb profile schema`); v1 profiles still load. Profiles record `source`, `checked` and `draft`; `mbtb profile check` and the editor list every problem (names, overlaps, ranges, formulas that don't parse or name unknown points, state machine, write rules, quirk parameters).
-- Formulas: numbers, point names (engineering values), `t`, `ts` (seconds in state), `value` (in write rules), `state == "X"`, `+ - * / % ^`, comparisons, `&& || !`, `?:`, min/max/abs/sqrt/sin/cos/round (half away from zero)/floor/ceil/clamp/pow/if/rand, `pi`. Value sources are computed when a request arrives (and by the live panel), not on a timer.
+- Formulas: numbers, point names (engineering values), `t`, `ts` (seconds in state), `value` (in write rules), `state == "X"`, `+ - * / % ^`, comparisons, `&& || !`, `?:`, min/max/abs/sqrt/sin/cos/round (half away from zero)/floor/ceil/clamp/pow/if/rand, `pi`; later also `hr(n)`/`ir(n)`/`coil(n)`/`di(n)` (raw value at an address; the profile check flags addresses outside the map; not in test sequences) and `s16(x)` (a raw register as signed). Value sources are computed when a request arrives (and by the live panel), not on a timer.
 - Requests sooner than `minRequestGapMs` after the previous one to the same unit are ignored. Reply delay is fixed plus uniform jitter; other distributions are not done.
 - Learned profiles (`mbtb learn`, live or `--capture`) are drafts with points named HR_n/IR_n/C_n/DI_n; FC06 is assumed when FC03 works, because the probe never writes.
 - Replay matches each request to the next recorded exchange with the same PDU (wrapping around), with the recorded reply time; garbled replies are replayed on serial only. Unmatched requests get no reply, or the profile's answer with `--replay-fallback`.

@@ -237,6 +237,11 @@ public enum ValueSourceKind
     Sine,
     /// <summary>A new random value between Min and Max on every read.</summary>
     Random,
+    /// <summary>
+    /// Computed by <see cref="ValueSource.Formula"/> on every read: <c>t</c> (seconds), <c>value</c> (what was
+    /// last written to the address), hr(n)/ir(n)/coil(n)/di(n) (other addresses), s16(), rand() …
+    /// </summary>
+    Formula,
 }
 
 /// <summary>
@@ -249,6 +254,132 @@ public sealed record ValueSource
     public double Min { get; init; }
     public double Max { get; init; } = 100;
     public double PeriodMs { get; init; } = 10_000;
+
+    /// <summary>For <see cref="ValueSourceKind.Formula"/>, e.g. "hr(0) * 2" or "value + t".</summary>
+    public string? Formula { get; init; }
+
+    private static readonly string[] Kinds = ["fixed", "counter", "ramp", "sine", "random"];
+
+    /// <summary>
+    /// The text form used by the Simulator tab, <c>mbtb simulate --source</c> and project files:
+    /// <c>sine,min=0,max=1000,period=5000</c> (counter, ramp, sine, random, fixed; period in ms), or a formula
+    /// such as <c>hr(100) / 10</c>.
+    /// </summary>
+    public static ValueSource Parse(string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0) throw new FormatException("Give a function (counter, ramp, sine, random) or a formula.");
+        var parts = text.Split(',', StringSplitOptions.TrimEntries);
+        var kind = Array.IndexOf(Kinds, parts[0].ToLowerInvariant());
+        if (kind < 0)
+        {
+            var error = Emulation.Expression.TryParse(text, out var expr, out var e) ? null : e;
+            if (error is not null) throw new FormatException(error);
+            if (expr!.Names.Count > 0)
+                throw new FormatException($"'{expr.Names.First()}' isn't a function or something a formula can read here; use counter, ramp, sine, random, or a formula with t, value, hr(n), ir(n), coil(n), di(n).");
+            return new ValueSource { Kind = ValueSourceKind.Formula, Formula = text };
+        }
+
+        var source = new ValueSource { Kind = (ValueSourceKind)kind };
+        foreach (var part in parts.Skip(1))
+        {
+            var eq = part.IndexOf('=');
+            var key = (eq < 0 ? part : part[..eq]).Trim().ToLowerInvariant();
+            var valueText = eq < 0 ? "" : part[(eq + 1)..].Trim();
+            if (!double.TryParse(valueText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v))
+                throw new FormatException($"'{part}': give {key}=NUMBER.");
+            source = key switch
+            {
+                "min" => source with { Min = v },
+                "max" => source with { Max = v },
+                "period" or "periodms" => v > 0 ? source with { PeriodMs = v } : throw new FormatException("period must be above 0 ms."),
+                _ => throw new FormatException($"'{key}' isn't a setting; use min, max and period (ms)."),
+            };
+        }
+        return source;
+    }
+
+    public override string ToString()
+    {
+        if (Kind == ValueSourceKind.Formula) return Formula ?? "";
+        var ci = System.Globalization.CultureInfo.InvariantCulture;
+        return Kind switch
+        {
+            ValueSourceKind.Fixed => "fixed",
+            ValueSourceKind.Random => string.Create(ci, $"random,min={Min},max={Max}"),
+            _ => string.Create(ci, $"{Kind.ToString().ToLowerInvariant()},min={Min},max={Max},period={PeriodMs}"),
+        };
+    }
+}
+
+/// <summary>
+/// A value source for a run of addresses, as typed: <c>hr:100=sine,min=0,max=1000,period=5000</c>,
+/// <c>ir:0-9=random,max=50</c> or <c>hr:5=hr(4) * 2</c>. Tables: hr, ir, coil, di.
+/// </summary>
+public sealed record SourceRule(DataTable Table, ushort Start, int Count, ValueSource Source)
+{
+    public static SourceRule Parse(string text)
+    {
+        var eq = text.IndexOf('=');
+        var colon = text.IndexOf(':');
+        if (colon < 0 || eq < colon)
+            throw new FormatException($"'{text}': use TABLE:ADDRESS[-END]=SOURCE, e.g. hr:100=sine,max=1000 or hr:5=hr(4) * 2.");
+        var table = text[..colon].Trim().ToLowerInvariant() switch
+        {
+            "hr" or "holding" => DataTable.HoldingRegisters,
+            "ir" or "input" => DataTable.InputRegisters,
+            "coil" or "coils" => DataTable.Coils,
+            "di" or "discrete" => DataTable.DiscreteInputs,
+            var t => throw new FormatException($"'{t}' isn't a table; use hr, ir, coil or di."),
+        };
+        var range = text[(colon + 1)..eq].Trim();
+        var dash = range.IndexOf('-');
+        var start = Address(dash < 0 ? range : range[..dash]);
+        var end = dash < 0 ? start : Address(range[(dash + 1)..]);
+        if (end < start) throw new FormatException($"'{range}': the end address is before the start.");
+        return new SourceRule(table, (ushort)start, end - start + 1, ValueSource.Parse(text[(eq + 1)..]));
+    }
+
+    private static int Address(string text)
+    {
+        text = text.Trim();
+        var ok = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? int.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.AllowHexSpecifier, null, out var a)
+            : int.TryParse(text, System.Globalization.NumberStyles.None, null, out a);
+        return ok && a is >= 0 and <= 0xFFFF ? a : throw new FormatException($"'{text}' isn't an address 0–65535.");
+    }
+
+    /// <summary>Attaches the source to every address in the range.</summary>
+    public void ApplyTo(DataStore data)
+    {
+        for (var i = 0; i < Count; i++) data.SetSource(Table, (ushort)(Start + i), Source);
+    }
+
+    /// <summary>
+    /// Takes the source off every address in the range that still has it; where the profile's own block
+    /// has a source, that one applies again.
+    /// </summary>
+    public void RemoveFrom(DataStore data, DeviceProfile? profile = null)
+    {
+        for (var i = 0; i < Count; i++)
+        {
+            var a = Start + i;
+            if (data.GetSource(Table, (ushort)a) != Source) continue;
+            var own = profile?.Blocks.LastOrDefault(b => b.Table == Table && a >= b.Start && a < b.Start + b.Count && b.Source is not null)?.Source;
+            data.SetSource(Table, (ushort)a, own);
+        }
+    }
+
+    public static string TableName(DataTable table) => table switch
+    {
+        DataTable.HoldingRegisters => "hr",
+        DataTable.InputRegisters => "ir",
+        DataTable.Coils => "coil",
+        _ => "di",
+    };
+
+    public override string ToString() =>
+        $"{TableName(Table)}:{Start}{(Count > 1 ? $"-{Start + Count - 1}" : "")}={Source}";
 }
 
 public sealed record FileDefinition

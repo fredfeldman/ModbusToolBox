@@ -55,6 +55,32 @@ public sealed class ViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Value_sources_apply_live_show_in_the_grid_and_come_off_again()
+    {
+        var sim = _vm.Simulator;
+        var device = sim.Simulator!.Devices[2];
+        device.Data.Set(DataTable.HoldingRegisters, 0, 21);
+        sim.NewSource = "hr:1-2=hr(0) * 2";
+        Locked(() => { sim.AddSource(); return 0; });
+        Assert.Equal("", sim.SourceError);
+        Assert.Equal(42, device.Data.Get(DataTable.HoldingRegisters, 2));
+
+        sim.SelectedUnit = 2;
+        var row = sim.Points.Single(p => p.Address == 1);
+        Assert.Equal("hr(0) * 2", row.Source);
+        Assert.Equal("42", row.Value);
+
+        sim.NewSource = "hr:1=Speed";
+        Locked(() => { sim.AddSource(); return 0; });
+        Assert.Contains("'Speed'", sim.SourceError);
+        Assert.Single(sim.Sources);
+
+        Locked(() => { sim.RemoveSource(sim.Sources[0]); return 0; });
+        Assert.Null(device.Data.GetSource(DataTable.HoldingRegisters, 1));
+        Assert.Equal("", sim.Points.Single(p => p.Address == 1).Source);
+    }
+
+    [Fact]
     public async Task Poll_group_shows_live_values_from_the_simulator()
     {
         var device = _vm.Simulator.Simulator!.Devices[1];

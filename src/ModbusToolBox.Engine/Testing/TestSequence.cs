@@ -107,7 +107,8 @@ public sealed record TestSequence
                     continue;
                 }
                 foreach (var f in s.Formulas())
-                    if (!Expression.TryParse(f.Text, out _, out var err)) problems.Add($"{where}: formula '{f.Text}': {err}");
+                    if (!Expression.TryParse(f.Text, out var expr, out var err)) problems.Add($"{where}: formula '{f.Text}': {err}");
+                    else if (expr!.ReadsRegisters) problems.Add($"{where}: formula '{f.Text}': hr(), ir(), coil() and di() only work in device profiles; read the value in a step and 'save' it.");
                 if (s.Read is { } r) CheckTarget(r, where, write: false);
                 if (s.Write is { } w)
                 {

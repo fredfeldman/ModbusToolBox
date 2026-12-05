@@ -28,13 +28,19 @@ internal static class SimulateCommand
             Description = "Fault to inject, repeatable: kind[=value][,unit=N][,fc=N][,address=A[-B]][,every=N][,percent=P][,times=N]. " +
                           "Kinds: exception=CODE, delay=MS, drop, twice, crc, wrong-unit, byte-count, truncate[=N], gap[=MS], mbap-length[=N], tid, close.",
         };
+        var sources = new Option<string[]>("--source")
+        {
+            Description = "Make addresses follow a function or formula, repeatable: TABLE:ADDRESS[-END]=SOURCE with table hr, ir, coil or di. " +
+                          "SOURCE is counter|ramp|sine|random[,min=N][,max=N][,period=MS], or a formula with t, value, hr(n), ir(n), coil(n), di(n), s16(), rand() …, " +
+                          "e.g. \"hr:0=sine,max=1000,period=5000\" or \"hr:1=hr(0) / 10\".",
+        };
         var unknown = new Option<string>("--unknown-unit") { Description = "MBAP requests for units not simulated: ignore, 0a or 0b (gateway exceptions).", DefaultValueFactory = _ => "ignore" };
         unknown.AcceptOnlyFromAmong("ignore", "0a", "0b");
         var duration = new Option<double>("--duration") { Description = "Stop after this many seconds (0 = run until Ctrl+C)." };
         var quiet = new Option<bool>("--quiet", "-q") { Description = "Don't log each request." };
 
         var cmd = new Command("simulate", "Simulate one or more slave devices (all function codes, FC 08 counters, event log) with optional fault injection.");
-        foreach (var o in new Option[] { tcp, udp, tls, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits, units, profile, faults, unknown, duration, quiet })
+        foreach (var o in new Option[] { tcp, udp, tls, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits, units, profile, faults, sources, unknown, duration, quiet })
             cmd.Add(o);
         tlsOpts.AddServerOptions(cmd);
 
@@ -75,6 +81,14 @@ internal static class SimulateCommand
                 try { sim.Faults.Add(FaultRule.Parse(f)); }
                 catch (FormatException ex) { throw new UsageException($"--fault '{f}': {ex.Message}"); }
             }
+            var sourceRules = new List<SourceRule>();
+            foreach (var s in r.GetValue(sources) ?? [])
+            {
+                try { sourceRules.Add(SourceRule.Parse(s)); }
+                catch (FormatException ex) { throw new UsageException($"--source '{s}': {ex.Message}"); }
+            }
+            foreach (var device in sim.Devices.Values)
+                foreach (var rule in sourceRules) rule.ApplyTo(device.Data);
 
             var gate = new object();
             var requests = 0;
@@ -102,6 +116,7 @@ internal static class SimulateCommand
                     output.WriteLine($"Simulating unit(s) {string.Join(", ", sim.Devices.Keys.Order())}: {deviceProfile?.Name ?? "generic device"}.");
                     foreach (var e in endpoints) output.WriteLine($"Listening: {e.Description}");
                     foreach (var f in sim.Faults.Rules) output.WriteLine($"Fault: {f}");
+                    foreach (var s in sourceRules) output.WriteLine($"Source: {s}");
                     if (tlsServer is not null)
                     {
                         output.WriteLine($"TLS certificate: {tlsServer.Certificate.Subject}, client certificate {(tlsServer.RequireClientCertificate ? "required" : "optional")}.");

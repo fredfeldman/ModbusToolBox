@@ -61,6 +61,30 @@ public class SimulateCliTests
     }
 
     [Fact]
+    public async Task Simulate_with_value_sources()
+    {
+        var port = FreePort();
+        var simOut = new SyncWriter();
+        using var stop = new CancellationTokenSource();
+        var sim = CliApp.RunAsync(["simulate", "--tcp", $"127.0.0.1:{port}", "-q", "--source", "hr:11=hr(10) * 2 + 1", "--source", "ir:0-1=counter,min=7,max=7"], simOut, stop.Token);
+        await WaitFor(() => simOut.ToString().Contains("Listening"));
+
+        var (exit, _) = await Run("write", "--tcp", $"127.0.0.1:{port}", "-a", "10", "100");
+        Assert.Equal(ExitCodes.Ok, exit);
+        (exit, var read) = await Run("read", "--tcp", $"127.0.0.1:{port}", "-a", "11");
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Matches(@"\s11\s+00C9\s+201", read);
+        (exit, read) = await Run("read", "--tcp", $"127.0.0.1:{port}", "-t", "input", "-a", "0", "-c", "2");
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Matches(@"\s1\s+0007\s+7", read);
+
+        await stop.CancelAsync();
+        Assert.Equal(ExitCodes.Ok, await sim);
+        Assert.Contains("Source: hr:11=hr(10) * 2 + 1", simOut.ToString());
+        Assert.Contains("Source: ir:0-1=counter,min=7,max=7,period=10000", simOut.ToString());
+    }
+
+    [Fact]
     public async Task Simulate_with_a_profile_and_duration()
     {
         var path = Path.Combine(Path.GetTempPath(), $"mbtb-profile-{Guid.NewGuid():N}.json");
@@ -107,6 +131,8 @@ public class SimulateCliTests
     [InlineData("simulate")]
     [InlineData("simulate", "--tcp", "0", "--fault", "explode")]
     [InlineData("simulate", "--tcp", "0", "-u", "0")]
+    [InlineData("simulate", "--tcp", "0", "--source", "hr:1=Speed * 2")]
+    [InlineData("simulate", "--tcp", "0", "--source", "xx:1=sine")]
     [InlineData("simulate", "--tcp", "0", "-u", "5-2")]
     [InlineData("simulate", "--tcp", "0", "-P", "no-such-profile.json")]
     [InlineData("simulate", "--tcp", "not-an-ip:502")]

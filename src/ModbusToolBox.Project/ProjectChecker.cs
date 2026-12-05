@@ -45,6 +45,8 @@ public static class ProjectChecker
 
         if (project.Simulator?.Profile is { } sp)
             Try($"Simulator profile {sp}", () => ProfileLibrary.Resolve(sp, project.BaseDirectory).Name);
+        foreach (var v in project.Simulator?.Sources ?? [])
+            Try($"Simulator source {v}", () => Engine.Simulation.SourceRule.Parse(v).Source.Kind.ToString().ToLowerInvariant());
 
         if (project.Emulation is { } em && (em.Plant is not null || em.Listen is not null))
             Try($"Emulation {em.Plant ?? em.Profile ?? em.Replay ?? "generic device"}", () =>

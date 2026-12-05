@@ -18,6 +18,34 @@ public static class ProfileValidator
                 errors.Add($"Block '{b.Name}' ({b.Table} {b.Start}, count {b.Count}) runs outside 0–65535.");
             if (b.Table is DataTable.DiscreteInputs or DataTable.InputRegisters && b.Access == PointAccess.WriteOnly)
                 errors.Add($"Block '{b.Name}': {b.Table} can't be write-only; Modbus has no function to write them.");
+            if (b.Source is { } s)
+            {
+                if (s.Kind == ValueSourceKind.Formula && string.IsNullOrWhiteSpace(s.Formula))
+                    errors.Add($"Block '{b.Name}': a formula source needs a formula.");
+                if (s.Kind is ValueSourceKind.Counter or ValueSourceKind.Ramp or ValueSourceKind.Sine && s.PeriodMs <= 0)
+                    errors.Add($"Block '{b.Name}': the source period must be above 0 ms.");
+            }
+        }
+
+        var blocks = profile.AllBlocks().ToList();
+        bool InMap(DataTable table, int address) => blocks.Any(b => b.Table == table && address >= b.Start && address < b.Start + b.Count);
+
+        void CheckRegisters(Expression expr, string where)
+        {
+            foreach (var (table, address) in expr.Registers.Where(r => !InMap(r.Table, r.Address)))
+                errors.Add($"{where}: formula reads {SourceRule.TableName(table)}({address}), which isn't in the map.");
+        }
+
+        foreach (var b in profile.Blocks.Where(b => b.Source is { Kind: ValueSourceKind.Formula, Formula: { Length: > 0 } }))
+        {
+            var where = $"Block '{b.Name}'";
+            if (!Expression.TryParse(b.Source!.Formula!, out var expr, out var error)) errors.Add($"{where}: {error}");
+            else
+            {
+                foreach (var n in expr!.Names)
+                    errors.Add($"{where}: block formulas can't use point names ('{n}'); read the address with hr(n), ir(n), coil(n) or di(n).");
+                CheckRegisters(expr, where);
+            }
         }
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -84,6 +112,7 @@ public static class ProfileValidator
             }
             foreach (var n in expr!.Names.Where(n => !names.Contains(n)))
                 errors.Add($"{where}: formula uses '{n}', which isn't a point.");
+            CheckRegisters(expr, where);
         }
 
         foreach (var p in profile.Points.Where(p => p.Source?.Kind == PointSourceKind.Formula))
