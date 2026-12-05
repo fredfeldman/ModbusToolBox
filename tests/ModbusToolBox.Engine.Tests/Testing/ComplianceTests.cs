@@ -56,6 +56,23 @@ public sealed class ComplianceTests
         Assert.Contains(report.Cases, c => c.Name.Contains("maximum quantity") && c.Status == TestStatus.Skipped);
     }
 
+    [Fact]
+    public async Task Writes_nothing_when_the_value_to_write_back_cant_be_read()
+    {
+        await using var rig = await SimulatorIntegrationTests.Start(Link.Tcp, FramingMode.Tcp, Fast);
+        rig.Sim.Devices[1].Data.Set(DataTable.HoldingRegisters, 0, 1234);
+        // The read just before the write checks gets exception 04: the old code then wrote 0 back.
+        var report = await ComplianceCheck.RunAsync(rig.Master, Quick, r =>
+        {
+            if (r.Name.StartsWith("Unmapped address")) rig.Sim.Faults.Add(FaultRule.Parse("exception=4,times=1"));
+        });
+
+        var writes = Assert.Single(report.Cases, c => c.Group == "Writes");
+        Assert.Equal(TestStatus.Skipped, writes.Status);
+        Assert.Contains("nothing was written", writes.Message);
+        Assert.Equal(1234, rig.Sim.Devices[1].Data.Get(DataTable.HoldingRegisters, 0));
+    }
+
     [Theory]
     [InlineData(Link.Tcp, FramingMode.Tcp, "exception=4")]
     [InlineData(Link.Tcp, FramingMode.Tcp, "drop")]

@@ -38,6 +38,20 @@ public sealed class PacketAnalyzer
     /// <summary>Keep packets for export (on by default). Turn off for very long captures to save memory.</summary>
     public bool KeepPackets { get; init; } = true;
 
+    /// <summary>
+    /// About this many packets are kept: once 10% more have arrived, the oldest are dropped back to it, as the
+    /// monitor drops its oldest records. Defaults to the monitor's record limit.
+    /// </summary>
+    public int MaxKeptPackets { get; init; }
+
+    private int KeepLimit => MaxKeptPackets > 0 ? MaxKeptPackets : Math.Max(1, _monitor.Options.MaxRecords);
+
+    /// <summary>Forgets the packets kept so far (the monitor's records were cleared).</summary>
+    public void ClearKept()
+    {
+        lock (_gate) _kept.Clear();
+    }
+
     public void Add(CapturedPacket packet)
     {
         lock (_gate)
@@ -79,7 +93,11 @@ public sealed class PacketAnalyzer
     private void Keep(CapturedPacket packet)
     {
         ModbusPackets++;
-        if (KeepPackets) _kept.Add(packet);
+        if (!KeepPackets) return;
+        _kept.Add(packet);
+        // Drop in chunks so a capture at the limit doesn't shift the whole list for every packet.
+        var limit = KeepLimit;
+        if (_kept.Count > limit + Math.Max(1, limit / 10)) _kept.RemoveRange(0, _kept.Count - limit);
     }
 
     private void AddExported(CapturedPacket packet)

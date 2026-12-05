@@ -150,10 +150,16 @@ public sealed class ComplianceCheck
             Add(new TestCaseResult { Name = "Unmapped address → exception 02", Group = "Exceptions", Status = TestStatus.Skipped, Message = "Give an address outside the map to check this." });
 
         // ---- writes (opt-in) ----
-        if (_o.AllowWrites && _o.Table == DataTable.HoldingRegisters)
+        var before = _o.AllowWrites && _o.Table == DataTable.HoldingRegisters ? await Read(_o.Address, 1, ct) : null;
+        if (before is not null && before.Response is not ReadRegistersResponse { Values.Length: > 0 })
         {
-            var before = await Read(_o.Address, 1, ct);
-            var value = (before.Response as ReadRegistersResponse)?.Values[0] ?? 0;
+            // Writing back needs the current value; never write a made-up one.
+            Add(new TestCaseResult { Name = "Write checks", Group = "Writes", Status = TestStatus.Skipped,
+                Message = $"Reading the value to write back got {Describe(before)}, so nothing was written." });
+        }
+        else if (before?.Response is ReadRegistersResponse current)
+        {
+            var value = current.Values[0];
             await Case("Writes", $"FC 06 echoes the request (writes back {value})", "[MB-AP] §6.6", async () =>
             {
                 var t = await _master.ExecuteAsync(unit, new WriteSingleRegisterRequest(_o.Address, value), ct);

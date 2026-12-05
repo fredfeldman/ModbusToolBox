@@ -197,7 +197,16 @@ public sealed class TcpReassembler(IReadOnlySet<int>? serverPorts = null)
         public readonly Direction ToServer = new();
         public readonly Direction ToClient = new();
         public bool Closed;
+        public long ClosedUs;
     }
+
+    /// <summary>How long a closed connection is remembered (for the peer's last segments and retransmissions) before it is forgotten.</summary>
+    public TimeSpan ClosedLinger { get; init; } = TimeSpan.FromSeconds(60);
+
+    private long _lastPurgeUs;
+
+    /// <summary>Connections being tracked, closed ones included until <see cref="ClosedLinger"/> has passed.</summary>
+    public int ConnectionCount => _connections.Count;
 
     /// <summary>True when the segment belongs to a Modbus connection (one end on a server port).</summary>
     public bool IsModbus(TransportSegment s) => s.IsTcp && (_serverPorts.Contains(s.Destination.Port) || _serverPorts.Contains(s.Source.Port));
@@ -278,12 +287,25 @@ public sealed class TcpReassembler(IReadOnlySet<int>? serverPorts = null)
             if (!conn.Closed)
             {
                 conn.Closed = true;
+                conn.ClosedUs = timestampUs;
                 events.Add(new TcpStreamClosed(id, segment.Flags.HasFlag(TcpFlags.Rst)
                     ? $"reset by the {(fromClient ? "client" : "server")}"
                     : $"closed by the {(fromClient ? "client" : "server")}", timestampUs));
             }
         }
+        PurgeClosed(timestampUs);
         return events;
+    }
+
+    /// <summary>Forgets connections closed longer ago than <see cref="ClosedLinger"/>, so a long capture of short connections doesn't grow without limit.</summary>
+    private void PurgeClosed(long nowUs)
+    {
+        var lingerUs = (long)ClosedLinger.TotalMicroseconds;
+        if (nowUs - _lastPurgeUs < Math.Min(lingerUs, 10_000_000)) return;
+        _lastPurgeUs = nowUs;
+        foreach (var (id, conn) in _connections.ToList())
+            if (conn.Closed && nowUs - conn.ClosedUs >= lingerUs && conn.ToServer.Pending.Count == 0 && conn.ToClient.Pending.Count == 0)
+                _connections.Remove(id);
     }
 
     /// <summary>Gives up on missing segments everywhere (end of capture), reporting gaps and delivering what's buffered.</summary>

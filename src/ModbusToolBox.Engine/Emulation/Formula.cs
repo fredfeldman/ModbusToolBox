@@ -293,7 +293,11 @@ public sealed class Expression
                 _pos += 2;
                 var hexStart = _pos;
                 while (_pos < text.Length && Uri.IsHexDigit(text[_pos])) _pos++;
-                var hex = long.Parse(text.AsSpan(hexStart, _pos - hexStart), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+                var digits = text.AsSpan(hexStart, _pos - hexStart);
+                // At most 15 hex digits: 16 would wrap into a negative long (0xFFFFFFFFFFFFFFFF reads as -1).
+                if (digits.Length is 0 or > 15
+                    || !long.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex))
+                    throw Error($"bad hex number '{text[start.._pos]}' (1–15 hex digits)");
                 return _ => hex;
             }
             while (_pos < text.Length && (char.IsDigit(text[_pos]) || text[_pos] == '.')) _pos++;

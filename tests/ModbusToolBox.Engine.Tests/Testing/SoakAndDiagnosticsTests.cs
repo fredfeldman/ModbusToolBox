@@ -71,6 +71,13 @@ public sealed class SoakAndDiagnosticsTests
     }
 
     [Theory]
+    [InlineData(5, "00:00:05")]
+    [InlineData(2 * 3600 + 10 * 60, "02:10:00")]
+    [InlineData(50 * 3600 + 10 * 60 + 7, "50:10:07")] // a weekend soak: hours aren't counted modulo 24
+    public void Soak_durations_count_every_hour(int seconds, string expected) =>
+        Assert.Equal(expected, SoakTest.FormatDuration(TimeSpan.FromSeconds(seconds)));
+
+    [Theory]
     [InlineData("holding:0:10", FunctionCode.ReadHoldingRegisters, 0, 10)]
     [InlineData("input:0x10", FunctionCode.ReadInputRegisters, 16, 1)]
     [InlineData("discrete:5:2000", FunctionCode.ReadDiscreteInputs, 5, 2000)]

@@ -284,6 +284,7 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
         {
             Status = $"Start failed: {ex.Message}";
             await StopCoreAsync();
+            StopLog();
         }
     }
 
@@ -356,6 +357,7 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
             Status = $"Reading {Path.GetFileName(path)}…";
             var analyzer = await Task.Run(() => PacketAnalyzer.AnalyzeFile(path, monitor, ports));
             _monitor = monitor;
+            _analyzer = null; // an earlier live capture's packets don't belong to this file
             _filePackets = analyzer.KeptPackets;
             foreach (var r in monitor.Records) AddRow(r, notify: false);
             RowsAppended?.Invoke();
@@ -389,6 +391,7 @@ public sealed partial class MonitorViewModel : ObservableObject, IAsyncDisposabl
     public void Clear()
     {
         _monitor?.Clear();
+        _analyzer?.ClearKept(); // a later save holds only what was captured after the clear
         _analyzer = IsRunning ? _analyzer : null;
         _filePackets = [];
         ClearRows();

@@ -25,7 +25,7 @@ a TLS link in the app; TLS probing of port 802 in discovery; version 1.0.0, app 
 MSIX from `build/package.ps1`) and M10 (project files with the setup of every tab and paths relative to the
 project, `--project` on the CLI, `mbtb project new|show|check|schema`; a device profile as the Master tab's tag
 map and `read`/`write --point`, `mbtb poll`; register map CSV import/export, `mbtb map import|export` and in the
-profile editor; rolling JSON-lines traffic log for the master and the monitor, `--log`) implemented, 603 tests passing. The [MB-SEC] code has only been run against
+profile editor; rolling JSON-lines traffic log for the master and the monitor, `--log`) implemented, 612 tests passing. The [MB-SEC] code has only been run against
 our own TLS server, not a third-party device. The compliance check passes our simulator with 0 failures on TCP,
 RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
 third-party devices. Serial auto-detect is tested against a simulated mismatched line

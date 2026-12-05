@@ -233,7 +233,7 @@ internal static class TestCommand
             await using var master = c.Conn.CreateMaster(r, output);
             output.WriteLine($"Soak test on {master.Transport.Description}, {master.Framing} framing: {string.Join("; ", requests)}" +
                 $"{(options.Duration is { } dd ? $" for {dd}" : "")}{(options.Count is { } cc ? $", {cc} requests" : "")}{(options.Duration is null && options.Count is null ? " until Ctrl+C" : "")}.");
-            var report = await SoakTest.RunAsync(master, options, s => output.WriteLine($"  {s.Elapsed:hh\\:mm\\:ss}  {s}"), ct: ct);
+            var report = await SoakTest.RunAsync(master, options, s => output.WriteLine($"  {SoakTest.FormatDuration(s.Elapsed)}  {s}"), ct: ct);
             foreach (var section in report.Sections)
             {
                 output.WriteLine($"{section.Title}:");

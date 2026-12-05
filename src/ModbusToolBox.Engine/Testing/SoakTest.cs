@@ -135,6 +135,10 @@ public static class SoakTest
         return BuildReport(master, options, s, started, clock.Elapsed, stoppedEarly);
     }
 
+    /// <summary>h:mm:ss with every hour counted, so a run of more than a day isn't shown modulo 24 h.</summary>
+    public static string FormatDuration(TimeSpan d) =>
+        string.Create(CultureInfo.InvariantCulture, $"{(long)d.TotalHours:00}:{d.Minutes:00}:{d.Seconds:00}");
+
     public static TestReport BuildReport(ModbusMaster master, SoakOptions options, LinkStatisticsSnapshot s,
         DateTimeOffset started, TimeSpan duration, bool stoppedEarly)
     {
@@ -170,7 +174,7 @@ public static class SoakTest
         {
             $"Requests: {string.Join("; ", options.Requests)}" + (options.Interval > TimeSpan.Zero ? $", {options.Interval.TotalMilliseconds:0} ms apart" : ", back to back") + ".",
         };
-        if (stoppedEarly) notes.Add($"Stopped by the user after {duration:hh\\:mm\\:ss}.");
+        if (stoppedEarly) notes.Add($"Stopped by the user after {FormatDuration(duration)}.");
         notes.AddRange(FaultHints.Analyse(s, link).Select(h => h.ToString()));
 
         var total = Math.Max(1, s.Expected);

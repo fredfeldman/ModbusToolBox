@@ -106,6 +106,23 @@ public sealed class SequenceTests
     }
 
     [Fact]
+    public async Task A_nested_repeat_gives_the_outer_loop_its_i_back()
+    {
+        var seq = TestSequence.FromJson("""
+            { "steps": [
+              { "repeat": 2, "steps": [
+                { "repeat": 3, "steps": [ { "set": { "x": "i" } } ] },
+                { "log": "outer {i}" },
+                { "write": { "table": "holding", "address": 5 }, "value": "i" } ] },
+              { "log": "after {i}" } ] }
+            """);
+        await using var rig = await SimulatorIntegrationTests.Start(Link.Tcp, FramingMode.Tcp, Fast);
+        var report = await TestSequenceRunner.RunAsync(seq, rig.Master);
+        Assert.Equal(["[i=1] outer 1", "[i=2] outer 2", "after {i}"], report.Notes);
+        Assert.Equal(2, rig.Sim.Devices[1].Data.Get(DataTable.HoldingRegisters, 5));
+    }
+
+    [Fact]
     public async Task Cancel_marks_the_report()
     {
         var seq = TestSequence.FromJson("""{ "steps": [ { "read": { "table": "holding", "address": 0 } }, { "delayMs": 5000 }, { "read": { "table": "holding", "address": 0 } } ] }""");
@@ -131,6 +148,8 @@ public sealed class SequenceTests
     [InlineData("""{ "steps": [ { "read": { "table": "holdings", "address": 1 } } ] }""", "Unknown table")]
     [InlineData("""{ "steps": [ { "reed": "x" } ] }""", "reed")]
     [InlineData("""{ "profile": "missing-profile", "steps": [ { "delayMs": 1 } ] }""", "not found")]
+    [InlineData("""{ "steps": [ { "set": { "a": "0x1FFFFFFFFFFFFFFFF" } } ] }""", "bad hex number")]
+    [InlineData("""{ "steps": [ { "set": { "a": "0x + 1" } } ] }""", "bad hex number")]
     public void Bad_sequences_are_rejected_with_a_reason(string json, string expected)
     {
         var ex = Assert.Throws<FormatException>(() => TestSequence.FromJson(json));

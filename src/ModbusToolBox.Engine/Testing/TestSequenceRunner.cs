@@ -96,10 +96,20 @@ public sealed class TestSequenceRunner
             }
             if (step.Repeat is { } n)
             {
-                for (var i = 1; i <= n && !_stop; i++)
+                // A repeat inside a repeat has its own i; the outer loop's i comes back after it.
+                var hadOuter = _vars.TryGetValue("i", out var outer);
+                try
                 {
-                    _vars["i"] = i;
-                    await RunStepsAsync(step.Steps!, $"{prefix}[i={i}] ", ct).ConfigureAwait(false);
+                    for (var i = 1; i <= n && !_stop; i++)
+                    {
+                        _vars["i"] = i;
+                        await RunStepsAsync(step.Steps!, $"{prefix}[i={i}] ", ct).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    if (hadOuter) _vars["i"] = outer;
+                    else _vars.Remove("i");
                 }
                 continue;
             }

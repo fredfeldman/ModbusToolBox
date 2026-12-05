@@ -159,7 +159,7 @@ public sealed partial class TestsViewModel : ObservableObject, IAsyncDisposable
                         report = await ComplianceCheck.RunAsync(master, compliance!, OnResult, ct);
                     break;
                 default:
-                    report = await SoakTest.RunAsync(master, soak!, s => _ui.Post(() => SoakProgress = $"{s.Elapsed:hh\\:mm\\:ss}  {s}"), Statistics, ct);
+                    report = await SoakTest.RunAsync(master, soak!, s => _ui.Post(() => SoakProgress = $"{SoakTest.FormatDuration(s.Elapsed)}  {s}"), Statistics, ct);
                     _ui.Post(() =>
                     {
                         foreach (var c in report.Cases) Results.Add(new TestResultRow(c));
@@ -333,7 +333,7 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
         var s = Statistics.Snapshot();
         Headline = s.Requests == 0
             ? $"No traffic yet on the {Source}. {(Source == Sources[0] ? "Connect and poll on the Master tab." : "Run a test on the Tests tab.")}"
-            : string.Create(CultureInfo.InvariantCulture, $"{s.Requests} requests in {s.Elapsed:hh\\:mm\\:ss}, {s.SuccessRate:0.##}% answered");
+            : string.Create(CultureInfo.InvariantCulture, $"{s.Requests} requests in {SoakTest.FormatDuration(s.Elapsed)},{s.SuccessRate:0.##}% answered");
         Latency = s.LatencyText;
 
         Replace(Counters,

@@ -169,4 +169,39 @@ public class CaptureTests
         Assert.False(d.FromClient);
         Assert.Equal(new TcpConnectionId(client, server), d.Connection);
     }
+
+    [Fact]
+    public void Closed_connections_are_forgotten_after_a_while()
+    {
+        var r = new TcpReassembler { ClosedLinger = TimeSpan.FromSeconds(60) };
+        TransportSegment Fin(int clientPort) =>
+            new(new IPEndPoint(IPAddress.Loopback, clientPort), new IPEndPoint(IPAddress.Loopback, 502), true, [1]) { Flags = TcpFlags.Fin | TcpFlags.Ack };
+
+        // A master that opens a connection for every poll, once a second for 10 minutes.
+        for (var i = 0; i < 600; i++) r.Add(Fin(40000 + i), i * 1_000_000L);
+        Assert.InRange(r.ConnectionCount, 60, 75);
+
+        // Within the linger time a late segment still belongs to the closed connection: no second "opened".
+        var late = r.Add(Fin(40599), 600 * 1_000_000L);
+        Assert.DoesNotContain(late, e => e is TcpStreamOpened);
+    }
+
+    [Fact]
+    public void Kept_packets_stay_within_the_monitor_limit_and_clear()
+    {
+        var analyzer = new ModbusToolBox.Engine.Monitoring.PacketAnalyzer(
+            new ModbusToolBox.Engine.Monitoring.BusMonitor(new ModbusToolBox.Engine.Monitoring.MonitorOptions { MaxRecords = 100 }));
+        var s = new TcpSession(Master, Slave);
+        s.Handshake();
+        for (var i = 0; i < 300; i++) s.ClientSends([0, (byte)i, 0, 0, 0, 6, 1, 3, 0, 0, 0, 1]);
+        foreach (var p in s.Packets) analyzer.Add(p);
+
+        var kept = analyzer.KeptPackets;
+        Assert.InRange(kept.Count, 100, 110);
+        Assert.Same(s.Packets[^1], kept[^1]); // the newest are kept
+        Assert.Equal((long)s.Packets.Count, analyzer.ModbusPackets);
+
+        analyzer.ClearKept();
+        Assert.Empty(analyzer.KeptPackets);
+    }
 }
