@@ -47,11 +47,15 @@ public partial class ProfileEditorView : UserControl
     {
         var dialog = new OpenFileDialog { Filter = CsvFilter, Title = "Import register map CSV" };
         if (dialog.ShowDialog() != true || Vm is not { } vm) return;
-        var oneBased = MessageBox.Show(Window.GetWindow(this)!,
-            "Are the addresses register numbers counted from 1 (as many manuals list them)?\n\nYes: address = number − 1.  No: 0-based protocol addresses.\n" +
-            "(Modicon references such as 40001 without a table column are recognised either way.)",
-            "Import register map", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
-        vm.ImportCsv(dialog.FileName, oneBased);
+        CsvImportViewModel import;
+        try { import = CsvImportViewModel.FromFile(dialog.FileName); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            vm.Status = $"Can't read {dialog.FileName}: {ex.Message}";
+            return;
+        }
+        var window = new CsvImportWindow(import) { Owner = Window.GetWindow(this) };
+        if (window.ShowDialog() == true && import.Result is { } result) vm.ImportPoints(result, import.FileName);
     }
 
     private void ExportCsv(object sender, RoutedEventArgs e)

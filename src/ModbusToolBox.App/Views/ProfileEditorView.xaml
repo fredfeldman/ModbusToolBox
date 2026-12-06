@@ -82,7 +82,7 @@
                     <WrapPanel DockPanel.Dock="Top" Margin="0,2,0,4">
                         <Button Content="Add point" Command="{Binding AddPointCommand}" />
                         <Button Content="Remove" Command="{Binding RemovePointCommand}" />
-                        <Button Content="Import CSV…" Click="ImportCsv" ToolTip="Add or replace points from a register map CSV (name, table, address, type, order, scale, unit …)" />
+                        <Button Content="Import CSV…" Click="ImportCsv" ToolTip="Add or replace points from a register map CSV, such as a vendor sheet saved as CSV; you choose the columns before importing" />
                         <Button Content="Export CSV…" Click="ExportCsv" ToolTip="Save the points as a register map CSV" />
                         <TextBlock VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="8,0,0,0"
                                    Text="Value = start value in engineering units (scaled). Formulas: point names, t, ts, state == &quot;X&quot;, min/max/clamp/sin… Other source settings are on the JSON page." />

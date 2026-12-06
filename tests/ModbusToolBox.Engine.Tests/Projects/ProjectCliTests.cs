@@ -195,6 +195,27 @@ public sealed class ProjectCliTests : IDisposable
         (exit, text) = await Run("map", "import", csv);
         Assert.NotEqual(ExitCodes.Ok, exit);
         Assert.Contains("error: Line 2 (bad): 'xyz' is not an address.", text);
+
+        // A vendor sheet: title row, unknown headers chosen with --column, Modicon references with a table column.
+        File.WriteAllText(csv, "Pump skid\nNo;Signal text;FC;Where;Kind\n1;Pump speed;3;40011;uint16\n2;Pump run;3;40012;uint16\n");
+        (exit, text) = await Run("map", "columns", csv);
+        Assert.NotEqual(ExitCodes.Ok, exit);
+        Assert.Contains("Header on line 2:", text); // the widest row, under the title
+        Assert.Contains("error: Line 2: no header row with a name and an address column", text);
+        (exit, text) = await Run("map", "columns", csv, "--header-line", "2", "-c", "name=Signal text", "-c", "address=D", "-c", "type=#5");
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Contains("Header on line 2:", text);
+        Assert.Matches(@"B\s+Signal text\s+→ name\s+e\.g\. Pump speed", text);
+        Assert.Matches(@"C\s+FC\s+→ table", text);
+        (exit, text) = await Run("map", "import", csv, "-c", "name=Signal text", "-c", "address=D", "-c", "type=#5", "--modicon", "-o", json);
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Contains("warning: The header is on line 2", text);
+        profile = DeviceProfile.FromJson(File.ReadAllText(json));
+        Assert.Equal([("Pump_speed", 10), ("Pump_run", 11)], profile.Points.Select(p => (p.Name, (int)p.Address)));
+
+        (exit, text) = await Run("map", "import", csv, "-c", "colour=A");
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Contains("--column 'colour=A': use FIELD=COLUMN", text);
     }
 
     [Fact]

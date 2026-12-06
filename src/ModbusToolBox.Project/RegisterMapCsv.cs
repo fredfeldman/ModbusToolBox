@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using ModbusToolBox.Engine.Emulation;
 using ModbusToolBox.Engine.Simulation;
 using ModbusToolBox.Protocol.Data;
@@ -14,12 +15,36 @@ public sealed record CsvImportOptions
 
     /// <summary>Table for rows without one (and without a 0x/1x/3x/4x reference in the address).</summary>
     public DataTable DefaultTable { get; init; } = DataTable.HoldingRegisters;
+
+    /// <summary>
+    /// Column choices that override the header names, for vendor sheets with headers the importer doesn't know:
+    /// field (<see cref="RegisterMapCsv.Columns"/>) → the column's header text, its letter (A, B … AA) or #N for the
+    /// Nth column. An empty value leaves the field out even if a header names it.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Columns { get; init; }
+
+    /// <summary>
+    /// Five- and six-digit addresses as Modicon references (30001 = input register 0): null reads them so only on
+    /// rows without a table (a table column means the address is the address, as in SunSpec maps at 40000+);
+    /// true on every row, checking the reference against the row's table; false never.
+    /// </summary>
+    public bool? Modicon { get; init; }
+
+    /// <summary>Line of the header row. By default the first of the first 30 rows that has a name and an address column.</summary>
+    public int? HeaderLine { get; init; }
 }
 
 public sealed record CsvImportResult(List<PointDefinition> Points, List<string> Errors, List<string> Warnings)
 {
     public bool Success => Errors.Count == 0;
 }
+
+/// <summary>
+/// The header row the importer found and what it makes of each column: <see cref="Fields"/>[i] is the field
+/// column i fills, or null. <see cref="Samples"/>[i] is the first value under it. <see cref="Error"/> says why
+/// the file can't be read as it stands (no name or address column, a chosen column that isn't there).
+/// </summary>
+public sealed record CsvLayout(int HeaderLine, IReadOnlyList<string> Headers, IReadOnlyList<string?> Fields, IReadOnlyList<string> Samples, string? Error);
 
 /// <summary>
 /// Register maps as CSV (PLAN.md §3.10), to and from profile points: name, table, address, type, word order,
@@ -45,7 +70,27 @@ public static class RegisterMapCsv
         ["size"] = "size", ["length"] = "size", ["registers"] = "size", ["words"] = "size",
         ["description"] = "description", ["desc"] = "description", ["comment"] = "description", ["comments"] = "description", ["note"] = "description", ["notes"] = "description",
         ["enum"] = "enum", ["values"] = "enum", ["labels"] = "enum", ["states"] = "enum",
+        // Vendor manuals and PLC export sheets.
+        ["register name"] = "name", ["parameter name"] = "name", ["tag name"] = "name", ["point name"] = "name", ["signal"] = "name", ["signal name"] = "name",
+        ["variable name"] = "name", ["object name"] = "name",
+        ["function code"] = "table", ["function"] = "table", ["fc"] = "table", ["type of register"] = "table", ["reg type"] = "table",
+        ["modbus address"] = "address", ["register number"] = "address", ["register no"] = "address", ["reg no"] = "address", ["reg #"] = "address",
+        ["register #"] = "address", ["address #"] = "address", ["start register"] = "address", ["start"] = "address", ["offset address"] = "address",
+        ["data format"] = "type", ["value format"] = "type", ["data size"] = "type",
+        ["scale factor"] = "scale", ["resolution"] = "scale", ["scaling factor"] = "scale", ["ratio"] = "scale",
+        ["unit of measure"] = "unit", ["engineering units"] = "unit", ["eng units"] = "unit",
+        ["permission"] = "access", ["read write"] = "access", ["attribute"] = "access",
+        ["number of registers"] = "size", ["no of registers"] = "size", ["quantity"] = "size", ["count"] = "size", ["word count"] = "size", ["num regs"] = "size",
+        ["remarks"] = "description", ["remark"] = "description", ["explanation"] = "description", ["meaning"] = "description",
+        ["value labels"] = "enum", ["enumeration"] = "enum", ["options"] = "enum",
     };
+
+    /// <summary>Rows that only hold space in the map: skipped with one warning.</summary>
+    private static readonly Regex Placeholder = new(@"^(reserved|spare|unused|not used|n/?a|-+)(\s*\d+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Range = new(@"^(.+?)\s*(?:\.\.|~|–|—|\bto\b|-)\s*(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private const int HeaderSearchRows = 30;
 
     // ---------------- export ----------------
 
@@ -91,25 +136,32 @@ public static class RegisterMapCsv
         var points = new List<PointDefinition>();
         var errors = new List<string>();
         var warnings = new List<string>();
-        text = text.TrimStart('﻿');
-        var separator = DetectSeparator(text);
-        var rows = ReadRows(text, separator).Where(r => !(r.Cells.Count == 0 || r.Cells.All(string.IsNullOrWhiteSpace) || r.Cells[0].TrimStart().StartsWith('#'))).ToList();
+        var rows = ReadTable(text);
         if (rows.Count == 0)
         {
             errors.Add("The file has no rows.");
             return new(points, errors, warnings);
         }
 
-        var header = rows[0].Cells.Select(c => Aliases.TryGetValue(c.Trim(), out var k) ? k : null).ToList();
-        if (!header.Contains("name") || !header.Contains("address"))
+        var (headerIndex, header, error) = FindHeader(rows, options);
+        if (error is not null)
         {
-            errors.Add($"Line {rows[0].Line}: the first row must name the columns, with at least 'name' and 'address' (known: {string.Join(", ", Columns)}).");
+            errors.Add(error);
             return new(points, errors, warnings);
         }
-        foreach (var unknown in rows[0].Cells.Where((c, i) => header[i] is null && c.Trim().Length > 0))
+        var headerRow = rows[headerIndex];
+        if (headerIndex > 0) warnings.Add($"The header is on line {headerRow.Line}; {headerIndex} row(s) above it skipped.");
+        foreach (var unknown in headerRow.Cells.Where((c, i) => (i >= header.Count || header[i] is null) && c.Trim().Length > 0))
             warnings.Add($"Column '{unknown.Trim()}' is not used.");
+        // "Address (hex)", "Hex Address": the numbers are hex without a 0x.
+        var addressColumn = header.IndexOf("address");
+        var hexAddresses = addressColumn < headerRow.Cells.Count && headerRow.Cells[addressColumn].Contains("hex", StringComparison.OrdinalIgnoreCase);
 
-        foreach (var row in rows.Skip(1))
+        var noAddress = new List<int>();
+        var placeholders = new List<int>();
+        var renamed = new List<string>();
+        int withTable = 0, modiconLike = 0;
+        foreach (var row in rows.Skip(headerIndex + 1))
         {
             string Cell(string key)
             {
@@ -119,18 +171,45 @@ public static class RegisterMapCsv
             var where = $"Line {row.Line}";
             try
             {
-                var name = Cell("name");
-                if (name.Length == 0) throw new FormatException("no name.");
-                where += $" ({name})";
-                var (table, address) = ParseAddress(Cell("address"), Cell("table"), options);
+                var raw = Cell("name");
+                // Section headings ("Measurements") and notes have no address; reserved gaps hold no value.
+                // A heading may sit in any column, so a row with a single cell is one too.
+                if (row.Cells.Count(c => c.Trim().Length > 0) <= 1 || (Cell("address").Length == 0 && raw.Length > 0))
+                {
+                    noAddress.Add(row.Line);
+                    continue;
+                }
+                if (raw.Length == 0) throw new FormatException("no name.");
+                where += $" ({raw})";
+                if (Placeholder.IsMatch(raw))
+                {
+                    placeholders.Add(row.Line);
+                    continue;
+                }
+                var name = FormulaName(raw);
+                if (name != raw) renamed.Add($"'{raw}' → '{name}'");
+                var (table, address, span) = ParseAddressRange(Cell("address"), Cell("table"), options, hexAddresses);
+                if (options.Modicon is null && !hexAddresses && Cell("table").Length > 0)
+                {
+                    withTable++;
+                    var start = Range.Match(Cell("address")) is { Success: true } r ? r.Groups[1].Value : Cell("address");
+                    if (TryModicon(start.Replace("_", "").Replace(" ", ""), out var mt, out _) && mt == table) modiconLike++;
+                }
                 var isBit = table is DataTable.Coils or DataTable.DiscreteInputs;
-                var type = Cell("type") is { Length: > 0 } t && !isBit ? ParseType(t) : ValueFormat.U16;
+                var typeCell = Cell("type");
+                var type = typeCell.Length > 0 && !isBit ? ParseType(typeCell) : ValueFormat.U16;
                 var order = Cell("order") is { Length: > 0 } o ? ParseOrder(o) : "abcd";
                 var size = Cell("size") is { Length: > 0 } s ? ParseSize(s) : (int?)null;
+                if (type == ValueFormat.Ascii && size is null && span > 1) size = span;
                 if (type != ValueFormat.Ascii && size is not null && size != ValueFormats.Width(type))
                     warnings.Add($"{where}: size {size} ignored; {ValueFormats.Name(type)} uses {ValueFormats.Width(type)} register(s).");
-                var scale = Cell("scale") is { Length: > 0 } sc ? ParseNumber(sc, "scale") : 1;
+                else if (!isBit && span > 1 && span != (type == ValueFormat.Ascii ? size : ValueFormats.Width(type)))
+                    warnings.Add(typeCell.Length == 0
+                        ? $"{where}: the address spans {span} registers but no type is given; read as u16."
+                        : $"{where}: the address spans {span} registers; {ValueFormats.Name(type)} uses {(type == ValueFormat.Ascii ? size : ValueFormats.Width(type))}.");
+                var (scale, scaleUnit) = Cell("scale") is { Length: > 0 } sc ? ParseScale(sc) : (1, null);
                 if (scale == 0) throw new FormatException("scale can't be 0.");
+                var description = Cell("description") is { Length: > 0 } d ? d : null;
                 var point = new PointDefinition
                 {
                     Name = name,
@@ -141,13 +220,14 @@ public static class RegisterMapCsv
                     Size = type == ValueFormat.Ascii ? size ?? 1 : null,
                     Scale = scale,
                     Offset = Cell("offset") is { Length: > 0 } off ? ParseNumber(off, "offset") : 0,
-                    Unit = Cell("unit") is { Length: > 0 } u ? u : null,
+                    Unit = Cell("unit") is { Length: > 0 } u ? u : scaleUnit,
                     Access = Cell("access") is { Length: > 0 } a ? ParseAccess(a, table) : table is DataTable.InputRegisters or DataTable.DiscreteInputs ? PointAccess.ReadOnly : PointAccess.ReadWrite,
-                    Description = Cell("description") is { Length: > 0 } d ? d : null,
+                    // Keep the sheet's own name when it had to change to be usable in formulas.
+                    Description = name == raw ? description : description is null ? raw : $"{raw}: {description}",
                     Enum = Cell("enum") is { Length: > 0 } en ? ParseEnum(en) : null,
                 };
                 if (point.Address + point.Width > 0x10000) throw new FormatException($"{point.Width} register(s) from {point.Address} run past 65535.");
-                if (points.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) throw new FormatException("the name is used twice.");
+                if (points.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) throw new FormatException(name == raw ? "the name is used twice." : $"the name '{name}' is used twice.");
                 if (points.FirstOrDefault(p => p.Overlaps(point.Table, point.Address, point.Width)) is { } other)
                     warnings.Add($"{where}: overlaps {other}.");
                 points.Add(point);
@@ -157,7 +237,166 @@ public static class RegisterMapCsv
                 errors.Add($"{where}: {ex.Message}");
             }
         }
+        if (withTable > 0 && modiconLike == withTable)
+            warnings.Add("Every address looks like a Modicon reference for its table (30001 = input register 0), but with a table column they were read as plain addresses; " +
+                "import with Modicon references on (--modicon) if the manual means references.");
+        if (noAddress.Count > 0) warnings.Add($"{noAddress.Count} row(s) without an address skipped (headings or notes?): {Lines(noAddress)}.");
+        if (placeholders.Count > 0) warnings.Add($"{placeholders.Count} reserved/spare row(s) skipped: {Lines(placeholders)}.");
+        if (renamed.Count > 0)
+            warnings.Add($"{renamed.Count} name(s) changed to letters, digits, '_' and '.' so formulas can use them (the sheet's name is kept in the description): {string.Join(", ", renamed.Take(3))}{(renamed.Count > 3 ? " …" : "")}.");
         return new(points, errors, warnings);
+    }
+
+    /// <summary>
+    /// The header row the import would use and the field each column fills, with a sample value per column, for
+    /// choosing columns by hand. Null when the file has no rows.
+    /// </summary>
+    public static CsvLayout? Inspect(string text, CsvImportOptions? options = null)
+    {
+        var rows = ReadTable(text);
+        if (rows.Count == 0) return null;
+        var (index, fields, error) = FindHeader(rows, options ?? new CsvImportOptions());
+        var header = rows[index];
+        var width = Math.Max(header.Cells.Count, rows.Skip(index + 1).Take(50).Select(r => r.Cells.Count).DefaultIfEmpty(0).Max());
+        var headers = Enumerable.Range(0, width).Select(i => i < header.Cells.Count ? header.Cells[i].Trim() : "").ToList();
+        // Samples from rows that look like data, not headings.
+        var data = rows.Skip(index + 1).Take(50).Where(r => r.Cells.Count(c => c.Trim().Length > 0) > 1).ToList();
+        var samples = Enumerable.Range(0, width)
+            .Select(i => data.Select(r => i < r.Cells.Count ? r.Cells[i].Trim() : "").FirstOrDefault(c => c.Length > 0) ?? "")
+            .ToList();
+        return new CsvLayout(header.Line, headers, [.. Enumerable.Range(0, width).Select(i => i < fields.Count ? fields[i] : null)], samples, error);
+    }
+
+    public static CsvLayout? InspectFile(string path, CsvImportOptions? options = null) => Inspect(File.ReadAllText(path), options);
+
+    /// <summary>Spreadsheet column letters: 0 → A, 25 → Z, 26 → AA.</summary>
+    public static string ColumnLetter(int index)
+    {
+        var s = "";
+        for (var n = index + 1; n > 0; n = (n - 1) / 26) s = (char)('A' + (n - 1) % 26) + s;
+        return s;
+    }
+
+    private static List<(int Line, List<string> Cells)> ReadTable(string text)
+    {
+        text = text.TrimStart('﻿');
+        var separator = DetectSeparator(text);
+        return [.. ReadRows(text, separator).Where(r => !(r.Cells.Count == 0 || r.Cells.All(string.IsNullOrWhiteSpace) || r.Cells[0].TrimStart().StartsWith('#')))];
+    }
+
+    /// <summary>Row index of the header and the field of each of its columns; an error when there's no usable one.</summary>
+    private static (int Index, List<string?> Fields, string? Error) FindHeader(List<(int Line, List<string> Cells)> rows, CsvImportOptions options)
+    {
+        foreach (var key in options.Columns?.Keys ?? [])
+            if (!Columns.Contains(key, StringComparer.OrdinalIgnoreCase))
+                return (0, MapHeader(rows[0].Cells, null, out _), $"'{key}' isn't a field to fill; use {string.Join(", ", Columns)}.");
+
+        if (options.HeaderLine is { } line)
+        {
+            var index = rows.FindIndex(r => r.Line == line);
+            if (index < 0) return (0, MapHeader(rows[0].Cells, options.Columns, out _), $"Line {line} is empty or not in the file, so it can't be the header.");
+            var fields = MapHeader(rows[index].Cells, options.Columns, out var missing);
+            return (index, fields, missing ?? Incomplete(fields, line));
+        }
+
+        for (var i = 0; i < Math.Min(rows.Count, HeaderSearchRows); i++)
+        {
+            var fields = MapHeader(rows[i].Cells, options.Columns, out var missing);
+            if (missing is null && Incomplete(fields, 0) is null) return (i, fields, null);
+        }
+        // No header found: guess the first of the widest rows (title rows above it have fewer cells), so columns can be chosen.
+        var window = rows.Take(HeaderSearchRows).Select(r => r.Cells.Count(c => c.Trim().Length > 0)).ToList();
+        var guess = window.IndexOf(window.Max());
+        var first = MapHeader(rows[guess].Cells, options.Columns, out var notFound);
+        return (guess, first, notFound ?? $"Line {rows[guess].Line}: no header row with a name and an address column in the first {HeaderSearchRows} rows. " +
+            $"Name the columns ({string.Join(", ", Columns)}), or choose them (name=…, address=…).");
+
+        static string? Incomplete(List<string?> fields, int line) =>
+            fields.Contains("name") && fields.Contains("address") ? null
+            : $"Line {line}: the header needs a name and an address column{(fields.Contains("name") ? "; no address" : fields.Contains("address") ? "; no name" : "")}.";
+    }
+
+    /// <summary>The field each header cell fills: the first column a header name gives a field to, then the chosen columns.</summary>
+    private static List<string?> MapHeader(List<string> cells, IReadOnlyDictionary<string, string>? columns, out string? missing)
+    {
+        missing = null;
+        var fields = new List<string?>();
+        foreach (var cell in cells)
+        {
+            var field = HeaderField(cell);
+            fields.Add(field is not null && !fields.Contains(field) ? field : null);
+        }
+        foreach (var (key, spec) in columns ?? new Dictionary<string, string>())
+        {
+            var field = key.ToLowerInvariant();
+            for (var i = 0; i < fields.Count; i++)
+                if (fields[i] == field) fields[i] = null;
+            if (spec.Trim().Length == 0) continue;
+            var index = ColumnIndex(cells, spec.Trim());
+            if (index < 0)
+            {
+                missing ??= $"There's no column '{spec.Trim()}' for {field}; give its header text, its letter (A, B …) or #N.";
+                continue;
+            }
+            while (fields.Count <= index) fields.Add(null);
+            fields[index] = field;
+        }
+        return fields;
+    }
+
+    private static int ColumnIndex(List<string> cells, string spec)
+    {
+        if (spec.StartsWith('#')) return int.TryParse(spec[1..], NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 1000 ? n - 1 : -1;
+        var byName = cells.FindIndex(c => NormalHeader(c) == NormalHeader(spec));
+        if (byName >= 0) return byName;
+        if (spec.Length <= 3 && spec.All(char.IsAsciiLetter))
+            return spec.ToUpperInvariant().Aggregate(0, (acc, c) => acc * 26 + (c - 'A' + 1)) - 1;
+        return int.TryParse(spec, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= 1000 ? number - 1 : -1;
+    }
+
+    private static string? HeaderField(string cell)
+    {
+        var n = NormalHeader(cell);
+        if (n.Length == 0) return null;
+        if (Aliases.TryGetValue(n, out var field)) return field;
+        // "Address (dec)", "Scale [x]": the words before the brackets.
+        var bare = Regex.Replace(n, @"\s*[\(\[].*?[\)\]]\s*", " ").Trim();
+        bare = Regex.Replace(bare, @"\s+", " ");
+        if (bare.Length > 0 && Aliases.TryGetValue(bare, out field)) return field;
+        // "Hex Address", "Address Hex", "Dec Address".
+        var words = bare.Split(' ').Where(w => w is not ("hex" or "dec" or "decimal" or "hexadecimal")).ToArray();
+        if (words.Length > 0 && Aliases.TryGetValue(string.Join(' ', words), out field)) return field;
+        // "R/O or R/W", "Access (R/W)".
+        return n.Contains("r/w") || n.Contains("r/o") || n.Contains("read/write") ? "access" : null;
+    }
+
+    private static string NormalHeader(string text)
+    {
+        var t = Regex.Replace(text.Trim().ToLowerInvariant(), @"\s+", " ");
+        t = t.Replace(".", "").Replace("_", " ").TrimEnd(':', '*').Trim();
+        return t;
+    }
+
+    private static string Lines(List<int> lines) =>
+        "line" + (lines.Count > 1 ? "s " : " ") + string.Join(", ", lines.Take(8)) + (lines.Count > 8 ? " …" : "");
+
+    /// <summary>
+    /// A name formulas can use (letters, digits, '_' and '.', starting with a letter or '_'): "Voltage L1-N" →
+    /// "Voltage_L1_N", "3-phase power" → "_3_phase_power". Reserved formula words get a trailing '_'.
+    /// </summary>
+    public static string FormulaName(string text)
+    {
+        var sb = new StringBuilder();
+        foreach (var c in text.Trim())
+        {
+            if (char.IsLetterOrDigit(c) || c is '_' or '.') sb.Append(c);
+            else if (sb.Length > 0 && sb[^1] != '_') sb.Append('_');
+        }
+        var name = sb.ToString().Trim('_', '.');
+        if (name.Length == 0) throw new FormatException($"'{text}' has no letters or digits to make a name from.");
+        if (!char.IsLetter(name[0])) name = "_" + name;
+        if (name is "t" or "ts" or "value" or "state" or "pi" or "true" or "false") name += "_";
+        return name;
     }
 
     /// <summary>A profile from imported points; the register map is just the points.</summary>
@@ -171,13 +410,35 @@ public static class RegisterMapCsv
 
     // ---------------- parsing helpers ----------------
 
-    internal static (DataTable Table, ushort Address) ParseAddress(string address, string table, CsvImportOptions options)
+    /// <summary>An address or a range ("40001-40002", "100..101", "0x10 to 0x11"): the table, the start and how many addresses it spans.</summary>
+    internal static (DataTable Table, ushort Address, int Span) ParseAddressRange(string address, string table, CsvImportOptions options, bool hex = false)
+    {
+        var m = Range.Match(address.Trim());
+        if (!m.Success)
+        {
+            var (t, a) = ParseAddress(address, table, options, hex);
+            return (t, a, 1);
+        }
+        var (startTable, start) = ParseAddress(m.Groups[1].Value, table, options, hex);
+        var (endTable, end) = ParseAddress(m.Groups[2].Value, table, options, hex);
+        if (endTable != startTable) throw new FormatException($"the range {address} spans two tables.");
+        if (end < start) throw new FormatException($"the range {address} ends before it starts.");
+        return (startTable, start, end - start + 1);
+    }
+
+    internal static (DataTable Table, ushort Address) ParseAddress(string address, string table, CsvImportOptions options, bool hex = false)
     {
         if (address.Length == 0) throw new FormatException("no address.");
         var a = address.Replace("_", "").Replace(" ", "");
-        if (table.Length == 0 && TryModicon(a, out var mt, out var ma)) return (mt, ma);
+        if (!hex && options.Modicon != false && (table.Length == 0 || options.Modicon == true) && TryModicon(a, out var mt, out var ma))
+        {
+            if (table.Length > 0 && ParseTable(table) != mt)
+                throw new FormatException($"{address} is a Modicon reference to the {TableName(mt)} table, but the row's table is {TableName(ParseTable(table))}.");
+            return (mt, ma);
+        }
         var t = table.Length > 0 ? ParseTable(table) : options.DefaultTable;
         long value;
+        if (hex && !a.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && !a.EndsWith('h') && !a.EndsWith('H')) a = "0x" + a;
         if (a.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
         {
             if (!long.TryParse(a[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value)) throw new FormatException($"'{address}' is not an address.");
@@ -215,34 +476,88 @@ public static class RegisterMapCsv
         return true;
     }
 
-    public static DataTable ParseTable(string text) => text.Trim().ToLowerInvariant().Replace("_", " ").Replace("-", " ") switch
+    public static DataTable ParseTable(string text)
     {
-        "holding" or "holding register" or "holding registers" or "hr" or "4x" or "fc3" or "output register" or "output registers" => DataTable.HoldingRegisters,
-        "input" or "input register" or "input registers" or "ir" or "3x" or "fc4" => DataTable.InputRegisters,
-        "coils" or "coil" or "co" or "0x" or "fc1" or "output" or "outputs" or "digital output" => DataTable.Coils,
-        "discrete" or "discrete input" or "discrete inputs" or "di" or "1x" or "fc2" or "input status" or "digital input" => DataTable.DiscreteInputs,
-        var t => throw new FormatException($"'{t}' is not a table (holding, input, coils or discrete)."),
-    };
+        var t = Regex.Replace(text.Trim().ToLowerInvariant().Replace("_", " ").Replace("-", " "), @"\s+", " ");
+        // "Holding Register (4x)": the words, else what's in the brackets.
+        var bare = Regex.Replace(t, @"\s*\(.*?\)\s*", " ").Trim();
+        if (TableWord(bare.Length > 0 ? bare : t.Trim('(', ')')) is { } table) return table;
+        if (bare != t && Regex.Match(t, @"\((.*?)\)") is { Success: true } inner && TableWord(inner.Groups[1].Value.Trim()) is { } fromBrackets) return fromBrackets;
+        throw new FormatException($"'{text.Trim()}' is not a table (holding, input, coils or discrete, or a function code).");
+    }
+
+    private static DataTable? TableWord(string t)
+    {
+        switch (t)
+        {
+            case "holding" or "holding register" or "holding registers" or "holding reg" or "hr" or "4x" or "output register" or "output registers"
+                or "analog output" or "analogue output" or "ao" or "rw register" or "read write register":
+                return DataTable.HoldingRegisters;
+            case "input" or "input register" or "input registers" or "input reg" or "ir" or "3x" or "analog input" or "analogue input" or "ai"
+                or "read only register":
+                return DataTable.InputRegisters;
+            case "coils" or "coil" or "co" or "0x" or "output" or "outputs" or "digital output" or "do" or "coil status":
+                return DataTable.Coils;
+            case "discrete" or "discrete input" or "discrete inputs" or "di" or "1x" or "input status" or "digital input" or "status input":
+                return DataTable.DiscreteInputs;
+        }
+        // Function codes: "FC3", "03", "0x04", "3/6/16" (the read code comes first) [MB-AP] §6.
+        var m = Regex.Match(t, @"^(?:fc|function|func)?\s*(?:0x)?0*(\d{1,2})(?:\s*[/,&+;]\s*.*)?$");
+        if (!m.Success) return null;
+        return int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) switch
+        {
+            1 or 5 or 15 => DataTable.Coils,
+            2 => DataTable.DiscreteInputs,
+            3 or 6 or 16 or 22 or 23 => DataTable.HoldingRegisters,
+            4 => DataTable.InputRegisters,
+            _ => null,
+        };
+    }
 
     internal static ValueFormat ParseType(string text)
     {
-        var t = text.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
+        // "UINT32 (2 registers)", "Float [IEEE 754]".
+        var t = Regex.Replace(text, @"[\(\[].*?[\)\]]", "").Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
+        if (t.Length == 0) t = text.Trim().ToLowerInvariant();
         t = t switch
         {
-            "uint16" or "uint" or "word" or "unsigned" or "ushort" or "u" => "u16",
-            "int16" or "int" or "short" or "signed" or "integer" => "s16",
-            "uint32" or "dword" or "udint" or "ulong32" => "u32",
-            "int32" or "dint" or "long" => "s32",
-            "float" or "float32" or "real" or "single" or "ieee754" => "f32",
-            "double" or "float64" or "lreal" => "f64",
-            "uint64" or "ulint" or "qword" => "u64",
-            "int64" or "lint" => "s64",
-            "string" or "text" or "char" or "chars" => "ascii",
+            "uint16" or "uint" or "word" or "unsigned" or "ushort" or "u" or "unsigned16" or "uint16t" or "16bitunsigned" or "unsigned16bit"
+                or "ui16" or "uns16" or "bitfield16" or "bitfield" or "bitmap" or "bitmap16" or "enum16" or "enum" or "uinteger" => "u16",
+            "int16" or "int" or "short" or "signed" or "integer" or "signed16" or "int16t" or "sint16" or "16bitsigned" or "signed16bit"
+                or "si16" or "i16" or "sunssf" or "sinteger" => "s16",
+            "uint32" or "dword" or "udint" or "ulong32" or "unsigned32" or "uint32t" or "32bitunsigned" or "unsigned32bit" or "ui32"
+                or "acc32" or "ulong" or "bitfield32" or "bitmap32" or "enum32" => "u32",
+            "int32" or "dint" or "long" or "signed32" or "int32t" or "sint32" or "32bitsigned" or "signed32bit" or "si32" or "i32" => "s32",
+            "float" or "float32" or "real" or "single" or "ieee754" or "32bitfloat" or "float32bit" or "fp32" or "fl32" or "ieeefloat"
+                or "ieee754float" or "floatingpoint" or "floatingpoint32" or "real32" => "f32",
+            "double" or "float64" or "lreal" or "64bitfloat" or "float64bit" or "fp64" or "real64" or "doubleprecision" => "f64",
+            "uint64" or "ulint" or "qword" or "unsigned64" or "uint64t" or "acc64" or "64bitunsigned" => "u64",
+            "int64" or "lint" or "signed64" or "int64t" or "sint64" or "64bitsigned" => "s64",
+            "string" or "text" or "char" or "chars" or "str" or "asciistring" or "chararray" => "ascii",
             "bool" or "bit" or "boolean" => "u16",
             _ => t,
         };
         if (ValueFormats.Names.Contains(t)) return ValueFormats.Parse(t);
         throw new FormatException($"'{text}' is not a type ({string.Join(", ", ValueFormats.Names)}).");
+    }
+
+    /// <summary>
+    /// A scale as manuals write it: 0.1, "x0.1", "×0.1", "/10", "÷10", "1/10", "10^-1", or with its unit ("0.1 V",
+    /// "0.01Hz"). Returns the multiplier and the unit if one was written.
+    /// </summary>
+    internal static (double Scale, string? Unit) ParseScale(string text)
+    {
+        var t = text.Trim();
+        if (t.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) return (ParseNumber(t, "scale"), null);
+        if (t.Length > 1 && t[0] is 'x' or 'X' or '×' or '*') return (ParseNumber(t[1..], "scale"), null);
+        if (t.Length > 1 && t[0] is '/' or '÷') return (1 / NonZero(ParseNumber(t[1..], "scale")), null);
+        if (Regex.Match(t, @"^1\s*/\s*(.+)$") is { Success: true } frac) return (1 / NonZero(ParseNumber(frac.Groups[1].Value, "scale")), null);
+        if (Regex.Match(t, @"^10\s*\^\s*([+-]?\d+)$") is { Success: true } pow) return (Math.Pow(10, int.Parse(pow.Groups[1].Value, CultureInfo.InvariantCulture)), null);
+        if (Regex.Match(t, @"^([+-]?[\d.,]+(?:[eE][+-]?\d+)?)\s*([^\d\s.,].*)$") is { Success: true } unit)
+            return (ParseNumber(unit.Groups[1].Value, "scale"), unit.Groups[2].Value.Trim());
+        return (ParseNumber(t, "scale"), null);
+
+        static double NonZero(double v) => v != 0 ? v : throw new FormatException("scale can't divide by 0.");
     }
 
     internal static string ParseOrder(string text) => text.Trim().ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("_", "") switch
@@ -256,11 +571,11 @@ public static class RegisterMapCsv
 
     internal static PointAccess ParseAccess(string text, DataTable table)
     {
-        var access = text.Trim().ToLowerInvariant().Replace(" ", "").Replace("-", "") switch
+        var access = Regex.Replace(text, @"\(.*?\)", "").Trim().ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("_", "") switch
         {
-            "rw" or "r/w" or "readwrite" or "read/write" or "wr" => PointAccess.ReadWrite,
-            "r" or "ro" or "read" or "readonly" => PointAccess.ReadOnly,
-            "w" or "wo" or "write" or "writeonly" => PointAccess.WriteOnly,
+            "rw" or "r/w" or "readwrite" or "read/write" or "wr" or "w/r" or "r&w" or "read&write" or "readandwrite" or "rd/wr" or "r+w" => PointAccess.ReadWrite,
+            "r" or "ro" or "read" or "readonly" or "r/o" or "rd" or "readable" => PointAccess.ReadOnly,
+            "w" or "wo" or "write" or "writeonly" or "w/o" or "wr/o" or "wronly" => PointAccess.WriteOnly,
             var t => throw new FormatException($"'{t}' is not an access (r, w or rw)."),
         };
         if (access != PointAccess.ReadOnly && table is DataTable.InputRegisters or DataTable.DiscreteInputs)
@@ -314,9 +629,10 @@ public static class RegisterMapCsv
 
     private static char DetectSeparator(string text)
     {
-        var first = text.Split('\n').FirstOrDefault(l => l.Trim().Length > 0 && !l.TrimStart().StartsWith('#')) ?? "";
-        var counts = new[] { (',', first.Count(c => c == ',')), (';', first.Count(c => c == ';')), ('\t', first.Count(c => c == '\t')) };
-        return counts.MaxBy(c => c.Item2).Item1;
+        // The separator the widest of the first lines uses most: a title line above the header may have none.
+        var lines = text.Split('\n').Where(l => l.Trim().Length > 0 && !l.TrimStart().StartsWith('#')).Take(HeaderSearchRows).ToList();
+        char[] candidates = [',', ';', '\t'];
+        return candidates.MaxBy(s => lines.Select(l => l.Count(c => c == s)).DefaultIfEmpty(0).Max());
     }
 
     /// <summary>RFC 4180 rows: quoted fields may hold separators, quotes ("") and line breaks.</summary>

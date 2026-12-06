@@ -1,0 +1,45 @@
+<Window x:Class="ModbusToolBox.App.Views.CsvImportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{Binding FileName, StringFormat=Import register map – {0}}" Height="620" Width="860" MinWidth="600" MinHeight="420"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="White">
+    <DockPanel Margin="10">
+        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"
+                   Text="Choose the field each column fills. Columns are matched by their header names; title rows above the header, heading rows and reserved/spare rows are skipped. Names are changed to letters, digits and '_' where needed." />
+
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <Label Content="Header on line" />
+            <TextBox Text="{Binding HeaderLine, UpdateSourceTrigger=LostFocus}" Width="50" ToolTip="The row with the column names; clear it to find it again" />
+            <CheckBox Content="Addresses count from 1" IsChecked="{Binding OneBased}" Margin="12,0,0,0" VerticalAlignment="Center"
+                      ToolTip="Register numbers as many manuals list them: address = number − 1" />
+            <CheckBox Content="Modicon references (30001, 40001)" IsChecked="{Binding Modicon}" Margin="12,0,0,0" VerticalAlignment="Center"
+                      ToolTip="Read 5- and 6-digit addresses as references even with a table column; without one they are read so anyway" />
+        </WrapPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Import" IsDefault="True" IsEnabled="{Binding CanImport}" Click="Import" MinWidth="80" FontWeight="SemiBold" />
+                <Button Content="Cancel" IsCancel="True" MinWidth="80" />
+            </StackPanel>
+            <TextBlock Text="{Binding Summary}" VerticalAlignment="Center" TextWrapping="Wrap" />
+        </DockPanel>
+
+        <ListBox DockPanel.Dock="Bottom" ItemsSource="{Binding Problems}" Height="130" Margin="0,6,0,0" />
+
+        <DataGrid ItemsSource="{Binding Columns}" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                  CanUserSortColumns="False" HeadersVisibility="Column" SelectionMode="Single">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Col" Binding="{Binding Letter}" IsReadOnly="True" Width="40" />
+                <DataGridTextColumn Header="Header in the file" Binding="{Binding Header}" IsReadOnly="True" Width="2*" />
+                <DataGridTemplateColumn Header="Field" Width="140">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Field, UpdateSourceTrigger=PropertyChanged}" Margin="0" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Sample value" Binding="{Binding Sample}" IsReadOnly="True" Width="3*" />
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</Window>

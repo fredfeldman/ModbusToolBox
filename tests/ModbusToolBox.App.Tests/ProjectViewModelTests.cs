@@ -120,10 +120,40 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
         Assert.Equal((20, "Nm", 0.1), ((int)torque.Address, torque.Unit, torque.Scale));
         Assert.Equal("rpm", ed.Points.Single(p => p.Name == "SpeedSetpoint").ToPoint().Unit);
 
-        File.WriteAllText(csv, "name,address\nx,\n");
+        File.WriteAllText(csv, "name,address\nx,zz\n");
         Assert.StartsWith("Not imported: 1 problem(s)", ed.ImportCsv(csv));
-        Assert.Equal("Line 2 (x): no address.", Assert.Single(ed.Problems));
+        Assert.Equal("Line 2 (x): 'zz' is not an address.", Assert.Single(ed.Problems));
         Assert.Equal(10, ed.Points.Count);
+    }
+
+    [Fact]
+    public void The_import_dialog_finds_the_header_lets_columns_be_chosen_and_previews()
+    {
+        const string csv = "Pump skid map\n\nItem;Signal text;Where;Kind;Remarks\n1;Pump speed;40011;uint16;setpoint\n2;Pump run;40012;uint16;\n";
+        var import = new CsvImportViewModel(csv, "skid.csv");
+        Assert.Equal("3", import.HeaderLine);
+        Assert.Equal(["A", "B", "C", "D", "E"], import.Columns.Select(c => c.Letter));
+        Assert.Equal("description", import.Columns[4].Field);
+        Assert.False(import.CanImport);
+        Assert.Contains("Line 3: the header needs a name and an address column.", import.Problems);
+
+        import.Columns[1].Field = "name";
+        import.Columns[2].Field = "address";
+        import.Columns[3].Field = "type";
+        Assert.True(import.CanImport);
+        Assert.StartsWith("2 point(s) to import", import.Summary);
+        Assert.Equal([10, 11], import.Result!.Points.Select(p => (int)p.Address)); // Modicon references without a table column
+
+        // A field fills one column: choosing name for column A takes it off column B.
+        import.Columns[0].Field = "name";
+        Assert.Equal(CsvImportViewModel.NotUsed, import.Columns[1].Field);
+        Assert.Equal(["_1", "_2"], import.Result!.Points.Select(p => p.Name));
+        import.Columns[1].Field = "name";
+
+        var ed = _vm.ProfileEditor;
+        ed.New();
+        Assert.StartsWith("Imported skid.csv: 2 point(s) added", ed.ImportPoints(import.Result!, import.FileName));
+        Assert.Equal(["Pump_speed", "Pump_run"], ed.Points.Select(p => p.Name));
     }
 
     [Fact]

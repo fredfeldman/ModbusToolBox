@@ -285,17 +285,32 @@ internal static class ProjectCommand
         var oneBased = new Option<bool>("--one-based") { Description = "Addresses are register numbers counted from 1 (address = number − 1)." };
         var table = new Option<string>("--table") { Description = "Table for rows without one: holding, input, coils or discrete.", DefaultValueFactory = _ => "holding" };
         table.AcceptOnlyFromAmong("holding", "input", "coils", "discrete");
-        var import = new Command("import", "Read a register map CSV into profile points. Addresses are 0-based unless --one-based; a Modicon reference (40001, 300010) without a table works too.")
-            { csv, into, outFile, name, oneBased, table };
+        var column = new Option<string[]>("--column", "-c")
+        {
+            Description = "Choose the column for a field, overriding the header: FIELD=COLUMN, where COLUMN is the header text, a letter (A, B …) or #N; FIELD= leaves the field out. Repeatable.",
+            AllowMultipleArgumentsPerToken = false,
+        };
+        var headerLine = new Option<int?>("--header-line") { Description = "Line of the header row (default: the first of the first 30 rows with a name and an address column)." };
+
+        var modicon = new Option<bool>("--modicon") { Description = "Read 5- and 6-digit addresses as Modicon references (30001 = input register 0) even with a table column; the reference must match the row's table." };
+
+        CsvImportOptions ImportOptions(ParseResult r) => new()
+        {
+            OneBased = r.GetValue(oneBased),
+            Modicon = r.GetValue(modicon) ? true : null,
+            DefaultTable = RegisterMapCsv.ParseTable(r.GetValue(table)!),
+            Columns = ParseColumns(r.GetValue(column) ?? []),
+            HeaderLine = r.GetValue(headerLine),
+        };
+
+        var import = new Command("import", "Read a register map CSV into profile points. Addresses are 0-based unless --one-based; a Modicon reference (40001, 300010) without a table works too. " +
+            "Vendor sheets: title rows above the header, heading and reserved rows, address ranges, function codes as the table and names with spaces are handled; use 'map columns' to see how the columns are read.")
+            { csv, into, outFile, name, oneBased, modicon, table, column, headerLine };
         import.SetAction(r => Sync(output, () =>
         {
             var path = r.GetValue(csv)!;
             if (!File.Exists(path)) throw new UsageException($"'{path}' not found.");
-            var result = RegisterMapCsv.Load(path, new CsvImportOptions
-            {
-                OneBased = r.GetValue(oneBased),
-                DefaultTable = RegisterMapCsv.ParseTable(r.GetValue(table)!),
-            });
+            var result = RegisterMapCsv.Load(path, ImportOptions(r));
             foreach (var w in result.Warnings) output.WriteLine($"warning: {w}");
             foreach (var e in result.Errors) output.WriteLine($"error: {e}");
             if (!result.Success) return ExitCodes.Usage;
@@ -322,6 +337,37 @@ internal static class ProjectCommand
         }));
         cmd.Add(import);
 
+        var columnsCsv = new Argument<string>("csv") { Description = "CSV file to look at." };
+        var columns = new Command("columns", "Show the header row 'map import' would use and which field each column fills, with a sample value. Takes the same --column and --header-line.")
+            { columnsCsv, column, headerLine };
+        columns.SetAction(r => Sync(output, () =>
+        {
+            var path = r.GetValue(columnsCsv)!;
+            if (!File.Exists(path)) throw new UsageException($"'{path}' not found.");
+            var layout = RegisterMapCsv.InspectFile(path, new CsvImportOptions { Columns = ParseColumns(r.GetValue(column) ?? []), HeaderLine = r.GetValue(headerLine) });
+            if (layout is null)
+            {
+                output.WriteLine("error: the file has no rows.");
+                return ExitCodes.Usage;
+            }
+            output.WriteLine($"Header on line {layout.HeaderLine}:");
+            var width = Math.Min(30, layout.Headers.Select(h => h.Length).DefaultIfEmpty(0).Max());
+            for (var i = 0; i < layout.Headers.Count; i++)
+            {
+                var header = layout.Headers[i].Length > 30 ? layout.Headers[i][..29] + "…" : layout.Headers[i];
+                var sample = layout.Samples[i].ReplaceLineEndings(" ");
+                if (sample.Length > 30) sample = sample[..29] + "…";
+                output.WriteLine($"  {RegisterMapCsv.ColumnLetter(i),-3} {header.PadRight(width)}  → {layout.Fields[i] ?? "(not used)",-12} e.g. {sample}");
+            }
+            if (layout.Error is not null)
+            {
+                output.WriteLine($"error: {layout.Error}");
+                return ExitCodes.Usage;
+            }
+            return ExitCodes.Ok;
+        }));
+        cmd.Add(columns);
+
         var source = new Argument<string>("profile") { Description = "library:id or a profile file." };
         var csvOut = new Option<string?>("--output", "-o") { Description = "CSV file to write (default: print it)." };
         var semicolon = new Option<bool>("--semicolon") { Description = "Separate with ';' (for spreadsheets that use a decimal comma)." };
@@ -340,6 +386,22 @@ internal static class ProjectCommand
         }));
         cmd.Add(export);
         return cmd;
+    }
+
+    /// <summary>--column FIELD=COLUMN values; FIELD must be one of the CSV fields.</summary>
+    internal static Dictionary<string, string>? ParseColumns(string[] values)
+    {
+        if (values.Length == 0) return null;
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var v in values)
+        {
+            var i = v.IndexOf('=');
+            var field = i > 0 ? v[..i].Trim().ToLowerInvariant() : "";
+            if (!RegisterMapCsv.Columns.Contains(field))
+                throw new UsageException($"--column '{v}': use FIELD=COLUMN with FIELD one of {string.Join(", ", RegisterMapCsv.Columns)}.");
+            result[field] = v[(i + 1)..].Trim();
+        }
+        return result;
     }
 
     // ---------------- poll ----------------
