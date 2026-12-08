@@ -28,7 +28,7 @@ map and `read`/`write --point`, `mbtb poll`; register map CSV import/export, `mb
 profile editor; rolling JSON-lines traffic log for the master and the monitor, `--log`) implemented, plus
 simulator value sources (counter, ramp, sine, random or a formula per address range, in the Simulator tab, `mbtb simulate --source`,
 project files and profile blocks), and vendor register map import (column choice, title/heading/reserved rows,
-ranges, function codes, Excel workbooks read directly; `mbtb map columns`, the profile editor's import dialog), 691 tests passing. The [MB-SEC] code has only been run against
+ranges, function codes, Excel workbooks read directly; `mbtb map columns`, the profile editor's import dialog), 697 tests passing. The [MB-SEC] code has only been run against
 our own TLS server, not a third-party device. The compliance check passes our simulator with 0 failures on TCP,
 RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
 third-party devices. Serial auto-detect is tested against a simulated mismatched line

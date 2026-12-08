@@ -124,7 +124,7 @@ public sealed class RegisterMapXlsxTests : IDisposable
 
         var xls = Path.Combine(_dir, "old.xls");
         File.WriteAllBytes(xls, [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0]);
-        Assert.Equal(["old.xls is an old Excel 97–2003 file (.xls); save it as .xlsx or CSV."], RegisterMapCsv.Load(xls).Errors);
+        Assert.Equal(["old.xls is an old Excel 97–2003 file (.xls) or a password-protected workbook; save it as .xlsx without a password, or as CSV."], RegisterMapCsv.Load(xls).Errors);
 
         var broken = Path.Combine(_dir, "broken.xlsx");
         File.WriteAllBytes(broken, [0x50, 0x4B, 0x03, 0x04, 1, 2, 3, 4, 5]);
@@ -151,5 +151,76 @@ public sealed class RegisterMapXlsxTests : IDisposable
         using var text = new FileStream(csv, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
         Assert.Equal("A", Assert.Single(RegisterMapCsv.Load(path).Points).Name);
         Assert.Equal("B", Assert.Single(RegisterMapCsv.Load(csv).Points).Name);
+    }
+
+    [Fact]
+    public void Columns_chosen_by_letter_still_find_the_header_and_its_sheet()
+    {
+        var path = Book(new XlsxBuilder()
+            .Sheet("Cover", [["PM100 manual"]])
+            .Sheet("Registers", [["Pump skid"], ["No", "Signal text", "Where"], [1, "Pump speed", 10]]));
+        var result = RegisterMapCsv.Load(path, new CsvImportOptions { Columns = new Dictionary<string, string> { ["name"] = "B", ["address"] = "#3" } });
+        Assert.True(result.Success, string.Join("\n", result.Errors));
+        Assert.Equal([("Pump_speed", 10)], result.Points.Select(p => (p.Name, (int)p.Address)));
+        Assert.Contains(result.Warnings, w => w.StartsWith("Read sheet 'Registers'"));
+        Assert.Contains("The header is on line 2; 1 row(s) above it skipped.", result.Warnings);
+    }
+
+    [Fact]
+    public void A_hash_column_and_cells_showing_errors_are_values_not_comments()
+    {
+        var path = Book(new XlsxBuilder().Sheet("S",
+        [
+            ["#", "Name", "Address"],
+            [1, "Speed", 10],
+            ["#REF!", "Torque", 11],
+            ["# note", null, null],
+        ]));
+        var result = RegisterMapCsv.Load(path);
+        Assert.True(result.Success, string.Join("\n", result.Errors));
+        Assert.Equal(["Speed", "Torque"], result.Points.Select(p => p.Name));
+        Assert.Contains("Column '#' is not used.", result.Warnings);
+        Assert.Contains(result.Warnings, w => w.StartsWith("1 row(s) without an address skipped") && w.EndsWith("line 4."));
+    }
+
+    [Fact]
+    public void Excel_escapes_in_strings_are_decoded()
+    {
+        var path = Book(new XlsxBuilder().Sheet("S",
+        [
+            ["Parameter_x000D_\nName", "Register_x000D_\nAddress", new Inline("Description")],
+            ["Speed_x000D_", 10, new Inline("keeps _x005F_x000D_ as written")],
+        ]));
+        var result = RegisterMapCsv.Load(path);
+        Assert.True(result.Success, string.Join("\n", result.Errors));
+        var point = Assert.Single(result.Points);
+        Assert.Equal(("Speed", 10, "keeps _x000D_ as written"), (point.Name, (int)point.Address, point.Description));
+        Assert.Equal("a\rb_c", XlsxWorkbook.Unescape("a_x000D_b_x005F_c"));
+    }
+
+    [Fact]
+    public void A_part_too_large_to_be_a_register_map_is_refused()
+    {
+        var builder = new XlsxBuilder().Sheet("S", [["Name", "Address"], ["A", 1]]);
+        builder.Parts["xl/sharedStrings.xml"] = s =>
+        {
+            var w = new StreamWriter(s);
+            w.Write("<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
+            var chunk = string.Concat(Enumerable.Repeat("<si><t>a</t></si>", 4096));
+            for (long n = 0; n < 65L * 1024 * 1024; n += chunk.Length) w.Write(chunk);
+            w.Write("</sst>");
+            w.Flush();
+        };
+        var error = Assert.Single(RegisterMapCsv.Load(Book(builder)).Errors);
+        Assert.Equal("Part xl/sharedStrings.xml of the workbook is larger than 64 MB; that is too large for a register map.", error);
+    }
+
+    [Fact]
+    public void Sheets_are_found_by_their_relationship_wherever_the_part_is()
+    {
+        var path = Book(new XlsxBuilder { SheetPath = "sheet{0}.xml" }.Sheet("Map", [["Name", "Address"], ["A", 1]]));
+        var map = RegisterMapCsv.ReadFile(path);
+        Assert.Equal("Map", map.Name);
+        Assert.Equal("A", Assert.Single(RegisterMapCsv.Parse(map).Points).Name);
     }
 }

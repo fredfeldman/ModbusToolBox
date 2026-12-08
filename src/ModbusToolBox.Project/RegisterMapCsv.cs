@@ -196,7 +196,8 @@ public static class RegisterMapCsv
             return ReadWorkbook(path, options);
         }
         if (read == 4 && head is [0xD0, 0xCF, 0x11, 0xE0])
-            throw new FormatException($"{Path.GetFileName(path)} is an old Excel 97–2003 file (.xls); save it as .xlsx or CSV.");
+            // Password-protected .xlsx files are stored the same way as .xls.
+            throw new FormatException($"{Path.GetFileName(path)} is an old Excel 97–2003 file (.xls) or a password-protected workbook; save it as .xlsx without a password, or as CSV.");
         if (options.Sheet is not null) throw new FormatException($"{Path.GetFileName(path)} is a CSV file, so it has no sheets to choose from.");
         file.Position = 0;
         using var reader = new StreamReader(file, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
@@ -214,12 +215,12 @@ public static class RegisterMapCsv
             var sheet = book.Sheets.FirstOrDefault(s => s.Name.Trim().Equals(spec, StringComparison.OrdinalIgnoreCase))
                 ?? (int.TryParse(spec, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= 1 && n <= visible.Count ? visible[n - 1] : null)
                 ?? throw new FormatException($"There's no sheet '{spec}'; the workbook has {SheetList(names)}.");
-            return new(Usable(book.ReadSheet(sheet)), sheet.Name, names);
+            return new(Usable(book.ReadSheet(sheet), comments: false), sheet.Name, names);
         }
         RegisterMapSheet? first = null;
         foreach (var s in visible)
         {
-            var rows = Usable(book.ReadSheet(s));
+            var rows = Usable(book.ReadSheet(s), comments: false);
             if (rows.Count == 0) continue;
             var sheet = new RegisterMapSheet(rows, s.Name, names);
             if (FindHeader(rows, options).Error is null) return sheet;
@@ -397,12 +398,16 @@ public static class RegisterMapCsv
     {
         text = text.TrimStart('﻿');
         var separator = DetectSeparator(text);
-        return Usable(ReadRows(text, separator));
+        return Usable(ReadRows(text, separator), comments: true);
     }
 
-    /// <summary>Rows with a value that aren't '#' comments.</summary>
-    private static List<SheetRow> Usable(IEnumerable<SheetRow> rows) =>
-        [.. rows.Where(r => !(r.Cells.Count == 0 || r.Cells.All(string.IsNullOrWhiteSpace) || r.Cells[0].TrimStart().StartsWith('#')))];
+    /// <summary>
+    /// Rows with a value. In CSV a line holding only "# …" is a comment; a '#' column header or a row number such
+    /// as "#1" beside other cells is not, and a workbook has no comments (a cell showing #N/A is a value to report).
+    /// </summary>
+    private static List<SheetRow> Usable(IEnumerable<SheetRow> rows, bool comments) =>
+        [.. rows.Where(r => !(r.Cells.All(string.IsNullOrWhiteSpace)
+            || comments && r.Cells[0].TrimStart().StartsWith('#') && r.Cells.Skip(1).All(string.IsNullOrWhiteSpace)))];
 
     /// <summary>Row index of the header and the field of each of its columns; an error when there's no usable one.</summary>
     private static (int Index, List<string?> Fields, string? Error) FindHeader(List<SheetRow> rows, CsvImportOptions options)
@@ -422,7 +427,10 @@ public static class RegisterMapCsv
         for (var i = 0; i < Math.Min(rows.Count, HeaderSearchRows); i++)
         {
             var fields = MapHeader(rows[i].Cells, options.Columns, out var missing);
-            if (missing is null && Incomplete(fields, 0) is null) return (i, fields, null);
+            // A column chosen by letter or #N fits any row, so the header also needs text in the name and address cells
+            // (a title row above it has none there).
+            if (missing is null && Incomplete(fields, 0) is null && Labelled(rows[i].Cells, fields, "name") && Labelled(rows[i].Cells, fields, "address"))
+                return (i, fields, null);
         }
         // No header found: guess the first of the widest rows (title rows above it have fewer cells), so columns can be chosen.
         var window = rows.Take(HeaderSearchRows).Select(r => r.Cells.Count(c => c.Trim().Length > 0)).ToList();
@@ -430,6 +438,9 @@ public static class RegisterMapCsv
         var first = MapHeader(rows[guess].Cells, options.Columns, out var notFound);
         return (guess, first, notFound ?? $"Line {rows[guess].Line}: no header row with a name and an address column in the first {HeaderSearchRows} rows. " +
             $"Name the columns ({string.Join(", ", Columns)}), or choose them (name=…, address=…).");
+
+        static bool Labelled(List<string> cells, List<string?> fields, string field) =>
+            fields.IndexOf(field) is var i && i >= 0 && i < cells.Count && cells[i].Trim().Length > 0;
 
         static string? Incomplete(List<string?> fields, int line) =>
             fields.Contains("name") && fields.Contains("address") ? null

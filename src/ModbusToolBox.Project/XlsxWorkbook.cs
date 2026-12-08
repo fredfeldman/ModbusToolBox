@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Xml;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace ModbusToolBox.Project;
@@ -19,7 +20,7 @@ internal sealed class XlsxWorkbook : IDisposable
 {
     public sealed record Sheet(string Name, bool Hidden, string Part);
 
-    private const long MaxPartBytes = 256L * 1024 * 1024;
+    private const long MaxPartBytes = 64L * 1024 * 1024;
     private const int MaxColumns = 16384;
 
     private readonly ZipArchive _zip;
@@ -41,14 +42,15 @@ internal sealed class XlsxWorkbook : IDisposable
         _stringsPart = rels.FirstOrDefault(r => r.Type.EndsWith("/sharedStrings", StringComparison.Ordinal)).Target;
 
         var book = Load(bookPart) ?? throw new FormatException("The workbook part is missing; is this an Excel .xlsx file?");
-        var byId = rels.Where(r => r.Id is not null).GroupBy(r => r.Id!).ToDictionary(g => g.Key, g => g.First().Target);
+        var byId = rels.Where(r => r.Id is not null).GroupBy(r => r.Id!).ToDictionary(g => g.Key, g => g.First());
         var sheets = new List<Sheet>();
         foreach (var s in book.Descendants().Where(e => e.Name.LocalName == "sheet"))
         {
             var id = s.Attributes().FirstOrDefault(a => a.Name.LocalName == "id" && a.Name.NamespaceName.Contains("relationships", StringComparison.Ordinal))?.Value;
-            if (id is null || !byId.TryGetValue(id, out var part)) continue;
-            // Chart sheets and dialog sheets have no cells.
-            if (!part.Contains("worksheets/", StringComparison.OrdinalIgnoreCase)) continue;
+            if (id is null || !byId.TryGetValue(id, out var rel)) continue;
+            // By the relationship's type, not the part's path: chart sheets and dialog sheets have no cells.
+            if (!rel.Type.EndsWith("/worksheet", StringComparison.Ordinal)) continue;
+            var part = rel.Target;
             var state = (string?)s.Attribute("state");
             sheets.Add(new Sheet((string?)s.Attribute("name") ?? $"Sheet{sheets.Count + 1}", state is "hidden" or "veryHidden", part));
         }
@@ -93,11 +95,18 @@ internal sealed class XlsxWorkbook : IDisposable
 
     private List<SheetRow> Read(Sheet sheet)
     {
-        var doc = Load(sheet.Part) ?? throw new FormatException($"Sheet '{sheet.Name}' is missing from the workbook.");
+        if (!_entries.ContainsKey(sheet.Part)) throw new FormatException($"Sheet '{sheet.Name}' is missing from the workbook.");
         var rows = new SortedDictionary<int, SheetRow>();
+        var merges = new List<XElement>();
         var rowNumber = 0;
-        foreach (var row in doc.Descendants().Where(e => e.Name.LocalName == "row"))
+        // Row by row, so only the values are held, not the whole sheet's XML.
+        foreach (var row in Stream(sheet.Part, "row", "mergeCell"))
         {
+            if (row.Name.LocalName == "mergeCell")
+            {
+                merges.Add(row);
+                continue;
+            }
             rowNumber = int.TryParse((string?)row.Attribute("r"), NumberStyles.None, CultureInfo.InvariantCulture, out var r) && r > 0 ? r : rowNumber + 1;
             var cells = new List<string>();
             var column = -1;
@@ -114,7 +123,7 @@ internal sealed class XlsxWorkbook : IDisposable
         }
 
         // A cell merged down several rows (a table or group name beside a block of registers) belongs to each of them.
-        foreach (var m in doc.Descendants().Where(e => e.Name.LocalName == "mergeCell"))
+        foreach (var m in merges)
         {
             if ((string?)m.Attribute("ref") is not { } range || range.Split(':') is not [var from, var to]) continue;
             if (CellColumn(from) is not { } left || CellRow(from) is not { } top || CellRow(to) is not { } bottom || bottom <= top) continue;
@@ -145,7 +154,9 @@ internal sealed class XlsxWorkbook : IDisposable
                 return c.Elements().FirstOrDefault(e => e.Name.LocalName == "is") is { } inline ? Text(inline) : v ?? "";
             case "b":
                 return v switch { "1" => "TRUE", "0" => "FALSE", _ => v ?? "" };
-            case "str" or "e" or "d":
+            case "str":
+                return Unescape(v ?? "");
+            case "e" or "d":
                 return v ?? "";
             default:
                 if (v is null) return "";
@@ -158,16 +169,23 @@ internal sealed class XlsxWorkbook : IDisposable
 
     private List<string> LoadStrings()
     {
-        if (_stringsPart is null && !_entries.ContainsKey("xl/sharedStrings.xml")) return [];
-        var doc = Load(_stringsPart ?? "xl/sharedStrings.xml");
-        return doc is null ? [] : [.. doc.Root!.Elements().Where(e => e.Name.LocalName == "si").Select(Text)];
+        return [.. Stream(_stringsPart ?? "xl/sharedStrings.xml", "si").Select(Text)];
     }
 
     /// <summary>The text of a string item: its runs, without phonetic (ruby) runs.</summary>
     private static string Text(XElement item) =>
-        string.Concat(item.Descendants()
+        Unescape(string.Concat(item.Descendants()
             .Where(e => e.Name.LocalName == "t" && !e.Ancestors().TakeWhile(a => a != item).Any(a => a.Name.LocalName == "rPh"))
-            .Select(e => e.Value));
+            .Select(e => e.Value)));
+
+    private static readonly Regex Escape = new("_x([0-9A-Fa-f]{4})_", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Characters XML can't hold as text, as Excel writes them: "_x000D_" for a carriage return (text pasted from
+    /// a PDF) and "_x005F_" for a '_' that starts something looking like an escape.
+    /// </summary>
+    internal static string Unescape(string text) =>
+        text.Contains("_x", StringComparison.Ordinal) ? Escape.Replace(text, m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString()) : text;
 
     /// <summary>0-based column of a cell reference such as "B3" or "AA10".</summary>
     internal static int? CellColumn(string? reference)
@@ -214,12 +232,66 @@ internal sealed class XlsxWorkbook : IDisposable
         return string.Join('/', parts);
     }
 
+    /// <summary>A small part (the workbook, relationships) as a whole document.</summary>
     private XDocument? Load(string part)
     {
         if (!_entries.TryGetValue(part, out var entry)) return null;
-        if (entry.Length > MaxPartBytes) throw new FormatException($"Part {part} of the workbook is too large ({entry.Length / (1024 * 1024)} MB).");
-        using var stream = entry.Open();
-        using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        using var reader = Reader(part, entry);
         return XDocument.Load(reader);
+    }
+
+    /// <summary>The part's elements with these names, one at a time, so a large part is never held whole.</summary>
+    private IEnumerable<XElement> Stream(string part, params string[] names)
+    {
+        if (!_entries.TryGetValue(part, out var entry)) yield break;
+        using var reader = Reader(part, entry);
+        reader.MoveToContent();
+        while (!reader.EOF)
+        {
+            if (reader.NodeType == XmlNodeType.Element && names.Contains(reader.LocalName))
+                yield return (XElement)XNode.ReadFrom(reader);
+            else
+                reader.Read();
+        }
+    }
+
+    private static XmlReader Reader(string part, ZipArchiveEntry entry)
+    {
+        // The declared size can lie (a zip bomb), so the bytes are counted as they are inflated too.
+        if (entry.Length > MaxPartBytes) throw TooLarge(part);
+        var stream = new CappedStream(entry.Open(), MaxPartBytes, part);
+        return XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, CloseInput = true });
+    }
+
+    private static FormatException TooLarge(string part) =>
+        new($"Part {part} of the workbook is larger than {MaxPartBytes / (1024 * 1024)} MB; that is too large for a register map.");
+
+    /// <summary>Reads at most a set number of bytes, then fails.</summary>
+    private sealed class CappedStream(Stream inner, long cap, string part) : Stream
+    {
+        private long _read;
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var n = inner.Read(buffer, offset, count);
+            _read += n;
+            return _read > cap ? throw TooLarge(part) : n;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _read; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) inner.Dispose();
+            base.Dispose(disposing);
+        }
     }
 }

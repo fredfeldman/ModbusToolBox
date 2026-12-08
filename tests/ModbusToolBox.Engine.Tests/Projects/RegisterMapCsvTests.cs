@@ -185,6 +185,23 @@ public sealed class RegisterMapCsvTests
         Assert.Equal(["1", "Pump speed", "12", "uint16", "rpm setpoint"], layout.Samples);
         Assert.Null(layout.Error);
         Assert.NotNull(RegisterMapCsv.Inspect(csv)!.Error);
+
+        // Columns chosen by letter fit any row, so a title line above the header isn't taken for it.
+        var titled = RegisterMapCsv.Parse("Pump skid\n" + csv, new CsvImportOptions { Columns = new Dictionary<string, string> { ["name"] = "B", ["address"] = "C" } });
+        Assert.True(titled.Success, string.Join("\n", titled.Errors));
+        Assert.Equal(["Pump_speed", "Pump_run"], titled.Points.Select(p => p.Name));
+        Assert.Contains("The header is on line 2; 1 row(s) above it skipped.", titled.Warnings);
+    }
+
+    [Fact]
+    public void A_hash_column_header_is_not_a_comment_but_a_hash_line_is()
+    {
+        var result = RegisterMapCsv.Parse("# exported 2026-12-07\n#,Name,Address\n1,Speed,10\n# end, of map\n#2,Torque,11\n");
+        Assert.True(result.Success, string.Join("\n", result.Errors));
+        Assert.Equal(["Speed", "Torque"], result.Points.Select(p => p.Name));
+        Assert.DoesNotContain(result.Warnings, w => w.StartsWith("The header is on line"));
+        // A '#' line with other cells is a row like any other: here one without an address.
+        Assert.Contains(result.Warnings, w => w.StartsWith("1 row(s) without an address skipped") && w.EndsWith("line 4."));
     }
 
     [Theory]

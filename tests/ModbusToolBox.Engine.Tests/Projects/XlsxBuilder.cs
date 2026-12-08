@@ -22,6 +22,12 @@ internal sealed class XlsxBuilder
 
     private readonly List<SheetData> _sheets = [];
 
+    /// <summary>Where sheet parts go, relative to xl/ ({0} = sheet number); Excel uses worksheets/sheet{0}.xml.</summary>
+    public string SheetPath { get; init; } = "worksheets/sheet{0}.xml";
+
+    /// <summary>Extra parts to add, such as an oversized one.</summary>
+    public Dictionary<string, Action<Stream>> Parts { get; } = [];
+
     public XlsxBuilder Sheet(string name, object?[]?[] rows, string[]? merges = null, bool hidden = false)
     {
         _sheets.Add(new(name, rows, merges ?? [], hidden));
@@ -41,8 +47,8 @@ internal sealed class XlsxBuilder
         {
             var s = _sheets[i];
             book.Append($"""<sheet name="{X(s.Name)}" sheetId="{i + 1}"{(s.Hidden ? " state=\"hidden\"" : "")} r:id="rId{i + 1}"/>""");
-            rels.Append($"""<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i + 1}.xml"/>""");
-            Put(zip, $"xl/worksheets/sheet{i + 1}.xml", SheetXml(s, strings));
+            rels.Append($"""<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="{string.Format(SheetPath, i + 1)}"/>""");
+            Put(zip, "xl/" + string.Format(SheetPath, i + 1), SheetXml(s, strings));
         }
         book.Append("</sheets></workbook>");
         rels.Append($"""<Relationship Id="rId{_sheets.Count + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>""");
@@ -52,7 +58,12 @@ internal sealed class XlsxBuilder
         var sst = new StringBuilder($"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{strings.Count}" uniqueCount="{strings.Count}">""");
         foreach (var s in strings) sst.Append(s);
         sst.Append("</sst>");
-        Put(zip, "xl/sharedStrings.xml", sst.ToString());
+        if (!Parts.ContainsKey("xl/sharedStrings.xml")) Put(zip, "xl/sharedStrings.xml", sst.ToString());
+        foreach (var (name, write) in Parts)
+        {
+            using var stream = zip.CreateEntry(name).Open();
+            write(stream);
+        }
     }
 
     private static string SheetXml(SheetData sheet, List<string> strings)
