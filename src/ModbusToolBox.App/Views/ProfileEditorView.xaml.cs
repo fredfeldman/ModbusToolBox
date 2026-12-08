@@ -43,13 +43,15 @@ public partial class ProfileEditorView : UserControl
 
     private const string CsvFilter = "Register map CSV (*.csv)|*.csv|Text files (*.txt)|*.txt|All files|*.*";
 
+    private const string ImportFilter = "Register maps (*.csv;*.xlsx;*.xlsm;*.txt)|*.csv;*.xlsx;*.xlsm;*.txt|CSV files (*.csv)|*.csv|Excel workbooks (*.xlsx;*.xlsm)|*.xlsx;*.xlsm|All files|*.*";
+
     private void ImportCsv(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Filter = CsvFilter, Title = "Import register map CSV" };
+        var dialog = new OpenFileDialog { Filter = ImportFilter, Title = "Import register map" };
         if (dialog.ShowDialog() != true || Vm is not { } vm) return;
         CsvImportViewModel import;
         try { import = CsvImportViewModel.FromFile(dialog.FileName); }
-        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or FormatException)
         {
             vm.Status = $"Can't read {dialog.FileName}: {ex.Message}";
             return;

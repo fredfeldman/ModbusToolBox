@@ -29,19 +29,50 @@ public sealed partial class CsvImportViewModel : ObservableObject
     public const string NotUsed = "(not used)";
     public static readonly IReadOnlyList<string> FieldChoices = [NotUsed, .. RegisterMapCsv.Columns];
 
-    private readonly string _text;
+    private readonly string? _path;
+    private RegisterMapSheet _map;
     private bool _loading;
 
-    public CsvImportViewModel(string text, string fileName)
+    public CsvImportViewModel(string text, string fileName) : this(RegisterMapCsv.Read(text), fileName, null) { }
+
+    private CsvImportViewModel(RegisterMapSheet map, string fileName, string? path)
     {
-        _text = text;
+        _map = map;
+        _path = path;
         FileName = fileName;
+        _sheet = map.Name ?? "";
         Layout(null);
     }
 
-    public static CsvImportViewModel FromFile(string path) => new(File.ReadAllText(path), Path.GetFileName(path));
+    /// <summary>A CSV file or Excel workbook; throws <see cref="FormatException"/> for a file that's neither (see <see cref="RegisterMapCsv.ReadFile"/>).</summary>
+    public static CsvImportViewModel FromFile(string path) => new(RegisterMapCsv.ReadFile(path), Path.GetFileName(path), path);
 
     public string FileName { get; }
+
+    /// <summary>The workbook's visible sheets; empty for CSV.</summary>
+    public IReadOnlyList<string> Sheets => _map.Sheets;
+    public bool HasSheets => _map.Sheets.Count > 1;
+
+    /// <summary>The worksheet shown; choosing another reads it and finds its header again.</summary>
+    [ObservableProperty] private string _sheet;
+
+    partial void OnSheetChanged(string value)
+    {
+        if (_loading || _path is null || value == _map.Name) return;
+        try
+        {
+            _map = RegisterMapCsv.ReadFile(_path, new CsvImportOptions { Sheet = value });
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
+        {
+            Columns.Clear();
+            Problems.Clear();
+            Summary = ex.Message;
+            CanImport = false;
+            return;
+        }
+        Layout(null);
+    }
     public ObservableCollection<CsvColumnRow> Columns { get; } = [];
     public ObservableCollection<string> Problems { get; } = [];
 
@@ -76,10 +107,11 @@ public sealed partial class CsvImportViewModel : ObservableObject
         try
         {
             Columns.Clear();
-            var layout = RegisterMapCsv.Inspect(_text, new CsvImportOptions { HeaderLine = line });
+            var layout = RegisterMapCsv.Inspect(_map, new CsvImportOptions { HeaderLine = line });
             if (layout is null)
             {
-                Summary = "The file has no rows.";
+                Problems.Clear();
+                Summary = _map.Name is null ? "The file has no rows." : $"Sheet '{_map.Name}' has no rows.";
                 CanImport = false;
                 return;
             }
@@ -117,6 +149,7 @@ public sealed partial class CsvImportViewModel : ObservableObject
         OneBased = OneBased,
         Modicon = Modicon ? true : null,
         HeaderLine = int.TryParse(HeaderLine.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var line) ? line : null,
+        Sheet = _map.Name,
         Columns = RegisterMapCsv.Columns.ToDictionary(f => f, f => Columns.FirstOrDefault(c => c.Field == f) is { } c ? $"#{c.Index + 1}" : ""),
     };
 
@@ -125,7 +158,7 @@ public sealed partial class CsvImportViewModel : ObservableObject
         if (_loading) return;
         Problems.Clear();
         if (Columns.Count == 0) return;
-        Result = RegisterMapCsv.Parse(_text, Options());
+        Result = RegisterMapCsv.Parse(_map, Options());
         foreach (var e in Result.Errors) Problems.Add(e);
         foreach (var w in Result.Warnings) Problems.Add("Warning: " + w);
         CanImport = Result.Success && Result.Points.Count > 0;

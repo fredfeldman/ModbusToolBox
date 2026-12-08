@@ -276,9 +276,10 @@ internal static class ProjectCommand
 
     public static Command BuildMap(TextWriter output)
     {
-        var cmd = new Command("map", "Register maps as CSV ⇄ profile points (name, table, address, type, order, scale, offset, unit, access, size, description, enum).");
+        var cmd = new Command("map", "Register maps as CSV or Excel ⇄ profile points (name, table, address, type, order, scale, offset, unit, access, size, description, enum).");
 
-        var csv = new Argument<string>("csv") { Description = "CSV file with a header row. Comma, semicolon or tab separated." };
+        var csv = new Argument<string>("file") { Description = "CSV file (comma, semicolon or tab separated) or Excel workbook (.xlsx, .xlsm) with a header row." };
+        var sheet = new Option<string?>("--sheet") { Description = "Worksheet of a workbook, by name or number (default: the first with a header row)." };
         var into = new Option<string?>("--into") { Description = "Add the points to this profile (replacing points with the same name) instead of making a new one." };
         var outFile = new Option<string?>("--output", "-o") { Description = "Profile file to write (default: print it)." };
         var name = new Option<string?>("--name") { Description = "Name of a new profile (default: the CSV file name)." };
@@ -301,11 +302,12 @@ internal static class ProjectCommand
             DefaultTable = RegisterMapCsv.ParseTable(r.GetValue(table)!),
             Columns = ParseColumns(r.GetValue(column) ?? []),
             HeaderLine = r.GetValue(headerLine),
+            Sheet = r.GetValue(sheet),
         };
 
-        var import = new Command("import", "Read a register map CSV into profile points. Addresses are 0-based unless --one-based; a Modicon reference (40001, 300010) without a table works too. " +
+        var import = new Command("import", "Read a register map (CSV or Excel workbook) into profile points. Addresses are 0-based unless --one-based; a Modicon reference (40001, 300010) without a table works too. " +
             "Vendor sheets: title rows above the header, heading and reserved rows, address ranges, function codes as the table and names with spaces are handled; use 'map columns' to see how the columns are read.")
-            { csv, into, outFile, name, oneBased, modicon, table, column, headerLine };
+            { csv, into, outFile, name, oneBased, modicon, table, column, headerLine, sheet };
         import.SetAction(r => Sync(output, () =>
         {
             var path = r.GetValue(csv)!;
@@ -337,17 +339,21 @@ internal static class ProjectCommand
         }));
         cmd.Add(import);
 
-        var columnsCsv = new Argument<string>("csv") { Description = "CSV file to look at." };
-        var columns = new Command("columns", "Show the header row 'map import' would use and which field each column fills, with a sample value. Takes the same --column and --header-line.")
-            { columnsCsv, column, headerLine };
+        var columnsCsv = new Argument<string>("file") { Description = "CSV file or Excel workbook to look at." };
+        var columns = new Command("columns", "Show the header row 'map import' would use and which field each column fills, with a sample value. Takes the same --column, --header-line and --sheet.")
+            { columnsCsv, column, headerLine, sheet };
         columns.SetAction(r => Sync(output, () =>
         {
             var path = r.GetValue(columnsCsv)!;
             if (!File.Exists(path)) throw new UsageException($"'{path}' not found.");
-            var layout = RegisterMapCsv.InspectFile(path, new CsvImportOptions { Columns = ParseColumns(r.GetValue(column) ?? []), HeaderLine = r.GetValue(headerLine) });
+            var options = new CsvImportOptions { Columns = ParseColumns(r.GetValue(column) ?? []), HeaderLine = r.GetValue(headerLine), Sheet = r.GetValue(sheet) };
+            var map = RegisterMapCsv.ReadFile(path, options);
+            if (map.Name is not null)
+                output.WriteLine(map.Sheets.Count > 1 ? $"Sheet '{map.Name}' (the workbook has {string.Join(", ", map.Sheets.Select(s => $"'{s}'"))})." : $"Sheet '{map.Name}'.");
+            var layout = RegisterMapCsv.Inspect(map, options);
             if (layout is null)
             {
-                output.WriteLine("error: the file has no rows.");
+                output.WriteLine(map.Name is null ? "error: the file has no rows." : $"error: sheet '{map.Name}' has no rows.");
                 return ExitCodes.Usage;
             }
             output.WriteLine($"Header on line {layout.HeaderLine}:");

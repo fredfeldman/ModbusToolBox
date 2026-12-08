@@ -157,6 +157,39 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public void The_import_dialog_reads_a_workbook_and_switches_sheets()
+    {
+        var path = Path.Combine(_dir, "pm100.xlsx");
+        new ModbusToolBox.Engine.Tests.Projects.XlsxBuilder()
+            .Sheet("Cover", [["PM100"]])
+            .Sheet("Registers", [["Register", "Parameter Name", "Data Type"], [0, "Voltage L1", "float32"], [2, "Frequency", "uint16"]])
+            .Sheet("Setup", [["Title row"], ["Reg", "What", "Unit"], [100, "Mode", ""]])
+            .Save(path);
+
+        var import = CsvImportViewModel.FromFile(path);
+        Assert.Equal("pm100.xlsx", import.FileName);
+        Assert.True(import.HasSheets);
+        Assert.Equal(["Cover", "Registers", "Setup"], import.Sheets);
+        Assert.Equal("Registers", import.Sheet);
+        Assert.Equal("1", import.HeaderLine);
+        Assert.True(import.CanImport);
+        Assert.Equal(["Voltage_L1", "Frequency"], import.Result!.Points.Select(p => p.Name));
+        Assert.DoesNotContain(import.Problems, p => p.Contains("Read sheet"));
+
+        // Another sheet: its header is found again and its columns chosen by hand.
+        import.Sheet = "Setup";
+        Assert.Equal("2", import.HeaderLine);
+        Assert.Equal(["Reg", "What", "Unit"], import.Columns.Select(c => c.Header));
+        Assert.False(import.CanImport);
+        import.Columns[1].Field = "name";
+        Assert.True(import.CanImport);
+        Assert.Equal([("Mode", 100)], import.Result!.Points.Select(p => (p.Name, (int)p.Address)));
+
+        import.Sheet = "Cover";
+        Assert.False(import.CanImport);
+    }
+
+    [Fact]
     public async Task Save_and_open_a_project_restores_every_tab_without_starting_anything()
     {
         var master = _vm.Master;

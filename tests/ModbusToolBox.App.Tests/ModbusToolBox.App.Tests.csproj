@@ -20,6 +20,8 @@
   <ItemGroup>
     <!-- Shared with Engine.Tests: waits out antivirus TLS interception on 127.0.0.1 -->
     <Compile Include="..\ModbusToolBox.Engine.Tests\Security\LoopbackTls.cs" Link="LoopbackTls.cs" />
+    <!-- Shared with Engine.Tests: writes Excel workbooks for the register map import -->
+    <Compile Include="..\ModbusToolBox.Engine.Tests\Projects\XlsxBuilder.cs" Link="XlsxBuilder.cs" />
   </ItemGroup>
 
   <ItemGroup>

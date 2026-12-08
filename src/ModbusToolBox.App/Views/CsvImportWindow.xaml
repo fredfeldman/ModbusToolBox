@@ -8,6 +8,10 @@
                    Text="Choose the field each column fills. Columns are matched by their header names; title rows above the header, heading rows and reserved/spare rows are skipped. Names are changed to letters, digits and '_' where needed." />
 
         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <StackPanel Orientation="Horizontal" Margin="0,0,12,0" Visibility="{Binding HasSheets, Converter={StaticResource BoolToVisibility}}">
+                <Label Content="Sheet" />
+                <ComboBox ItemsSource="{Binding Sheets}" SelectedItem="{Binding Sheet}" MinWidth="140" ToolTip="The worksheet to read" />
+            </StackPanel>
             <Label Content="Header on line" />
             <TextBox Text="{Binding HeaderLine, UpdateSourceTrigger=LostFocus}" Width="50" ToolTip="The row with the column names; clear it to find it again" />
             <CheckBox Content="Addresses count from 1" IsChecked="{Binding OneBased}" Margin="12,0,0,0" VerticalAlignment="Center"

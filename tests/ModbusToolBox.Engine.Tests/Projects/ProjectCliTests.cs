@@ -219,6 +219,40 @@ public sealed class ProjectCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Map_reads_excel_workbooks_and_their_sheets()
+    {
+        var book = Path.Combine(_dir, "pm100.xlsx");
+        var json = Path.Combine(_dir, "pm100.json");
+        new XlsxBuilder()
+            .Sheet("Cover", [["PM100"]])
+            .Sheet("Registers", [["Register", "Parameter Name", "Data Type", "Units"], [0, "Voltage L1", "float32", "V"], [2, "Frequency", "uint16", "Hz"]])
+            .Sheet("Setup", [["Register", "Parameter Name"], [100, "Mode"]])
+            .Save(book);
+
+        var (exit, text) = await Run("map", "columns", book);
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Contains("Sheet 'Registers' (the workbook has 'Cover', 'Registers', 'Setup').", text);
+        Assert.Matches(@"B\s+Parameter Name\s+→ name\s+e\.g\. Voltage L1", text);
+
+        (exit, text) = await Run("map", "import", book, "-o", json);
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Contains("warning: Read sheet 'Registers' of 3", text);
+        Assert.Equal(["Voltage_L1", "Frequency"], DeviceProfile.FromJson(File.ReadAllText(json)).Points.Select(p => p.Name));
+
+        (exit, text) = await Run("map", "import", book, "--sheet", "Setup", "--into", json, "-o", json);
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.DoesNotContain("warning", text);
+        Assert.Equal(["Voltage_L1", "Frequency", "Mode"], DeviceProfile.FromJson(File.ReadAllText(json)).Points.Select(p => p.Name));
+
+        (exit, text) = await Run("map", "columns", book, "--sheet", "Prices");
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Contains("error: There's no sheet 'Prices'; the workbook has 'Cover', 'Registers', 'Setup'.", text);
+        (exit, text) = await Run("map", "import", book, "--sheet", "9");
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Contains("error: There's no sheet '9'", text);
+    }
+
+    [Fact]
     public async Task Test_run_takes_its_connection_unit_and_sequence_from_the_project()
     {
         var sim = new ModbusSimulator();

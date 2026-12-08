@@ -30,8 +30,36 @@ public sealed record CsvImportOptions
     /// </summary>
     public bool? Modicon { get; init; }
 
-    /// <summary>Line of the header row. By default the first of the first 30 rows that has a name and an address column.</summary>
+    /// <summary>Line of the header row (a workbook's row number). By default the first of the first 30 rows that has a name and an address column.</summary>
     public int? HeaderLine { get; init; }
+
+    /// <summary>
+    /// Worksheet of an Excel workbook to read, by name or number (1 = the first visible sheet). By default the first
+    /// visible sheet with a header row, or else the first.
+    /// </summary>
+    public string? Sheet { get; init; }
+}
+
+/// <summary>
+/// The rows of a register map, read from CSV text (<see cref="RegisterMapCsv.Read"/>) or from a file, which may
+/// be an Excel workbook (<see cref="RegisterMapCsv.ReadFile"/>).
+/// </summary>
+public sealed class RegisterMapSheet
+{
+    internal RegisterMapSheet(List<SheetRow> rows, string? name = null, IReadOnlyList<string>? sheets = null)
+    {
+        Rows = rows;
+        Name = name;
+        Sheets = sheets ?? [];
+    }
+
+    internal List<SheetRow> Rows { get; }
+
+    /// <summary>The worksheet read; null for CSV.</summary>
+    public string? Name { get; }
+
+    /// <summary>The workbook's visible worksheets; empty for CSV.</summary>
+    public IReadOnlyList<string> Sheets { get; }
 }
 
 public sealed record CsvImportResult(List<PointDefinition> Points, List<string> Errors, List<string> Warnings)
@@ -51,6 +79,8 @@ public sealed record CsvLayout(int HeaderLine, IReadOnlyList<string> Headers, IR
 /// scale, offset, unit, access, size, description and enum labels. Reading is forgiving, since maps come from
 /// vendor manuals and spreadsheets: the header names columns in any order (with common alternative names),
 /// the separator is comma, semicolon or tab, and an address may be a Modicon reference such as 40001 or 300010.
+/// Excel workbooks (.xlsx, .xlsm) are read directly, a sheet at a time (<see cref="XlsxWorkbook"/>); their
+/// line numbers are the sheet's row numbers.
 /// </summary>
 public static class RegisterMapCsv
 {
@@ -128,20 +158,93 @@ public static class RegisterMapCsv
 
     // ---------------- import ----------------
 
-    public static CsvImportResult Load(string path, CsvImportOptions? options = null) => Parse(File.ReadAllText(path), options);
+    /// <summary>Reads a CSV file or an Excel workbook; a file that can't be read as either gives the reason as an error.</summary>
+    public static CsvImportResult Load(string path, CsvImportOptions? options = null)
+    {
+        RegisterMapSheet sheet;
+        try
+        {
+            sheet = ReadFile(path, options);
+        }
+        catch (FormatException ex)
+        {
+            return new([], [ex.Message], []);
+        }
+        return Parse(sheet, options);
+    }
 
-    public static CsvImportResult Parse(string text, CsvImportOptions? options = null)
+    public static CsvImportResult Parse(string text, CsvImportOptions? options = null) => Parse(Read(text), options);
+
+    /// <summary>The rows of CSV text (comma, semicolon or tab separated).</summary>
+    public static RegisterMapSheet Read(string text) => new(ReadTable(text));
+
+    /// <summary>
+    /// The rows of a CSV file or an Excel workbook (.xlsx, .xlsm; recognised by content, whatever the extension),
+    /// from the sheet <see cref="CsvImportOptions.Sheet"/> names or the first with a header row. Throws
+    /// <see cref="FormatException"/> for an old binary .xls file, a damaged workbook or a sheet that isn't there.
+    /// </summary>
+    public static RegisterMapSheet ReadFile(string path, CsvImportOptions? options = null)
+    {
+        options ??= new CsvImportOptions();
+        // Excel keeps files it has open locked for writing; reading alongside it still works.
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var head = new byte[4];
+        var read = file.ReadAtLeast(head, 4, throwOnEndOfStream: false);
+        if (read == 4 && head is [0x50, 0x4B, 0x03, 0x04])
+        {
+            file.Dispose();
+            return ReadWorkbook(path, options);
+        }
+        if (read == 4 && head is [0xD0, 0xCF, 0x11, 0xE0])
+            throw new FormatException($"{Path.GetFileName(path)} is an old Excel 97–2003 file (.xls); save it as .xlsx or CSV.");
+        if (options.Sheet is not null) throw new FormatException($"{Path.GetFileName(path)} is a CSV file, so it has no sheets to choose from.");
+        file.Position = 0;
+        using var reader = new StreamReader(file, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return Read(reader.ReadToEnd());
+    }
+
+    private static RegisterMapSheet ReadWorkbook(string path, CsvImportOptions options)
+    {
+        using var book = XlsxWorkbook.Open(path);
+        var visible = book.Sheets.Where(s => !s.Hidden).ToList();
+        var names = visible.Select(s => s.Name).ToList();
+        if (options.Sheet is { } spec)
+        {
+            spec = spec.Trim();
+            var sheet = book.Sheets.FirstOrDefault(s => s.Name.Trim().Equals(spec, StringComparison.OrdinalIgnoreCase))
+                ?? (int.TryParse(spec, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= 1 && n <= visible.Count ? visible[n - 1] : null)
+                ?? throw new FormatException($"There's no sheet '{spec}'; the workbook has {SheetList(names)}.");
+            return new(Usable(book.ReadSheet(sheet)), sheet.Name, names);
+        }
+        RegisterMapSheet? first = null;
+        foreach (var s in visible)
+        {
+            var rows = Usable(book.ReadSheet(s));
+            if (rows.Count == 0) continue;
+            var sheet = new RegisterMapSheet(rows, s.Name, names);
+            if (FindHeader(rows, options).Error is null) return sheet;
+            first ??= sheet;
+        }
+        return first ?? new([], names.FirstOrDefault(), names);
+    }
+
+    private static string SheetList(IReadOnlyList<string> names) =>
+        names.Count == 0 ? "no visible sheets" : string.Join(", ", names.Take(10).Select(n => $"'{n}'")) + (names.Count > 10 ? " …" : "");
+
+    public static CsvImportResult Parse(RegisterMapSheet sheet, CsvImportOptions? options = null)
     {
         options ??= new CsvImportOptions();
         var points = new List<PointDefinition>();
         var errors = new List<string>();
         var warnings = new List<string>();
-        var rows = ReadTable(text);
+        var rows = sheet.Rows;
         if (rows.Count == 0)
         {
-            errors.Add("The file has no rows.");
+            errors.Add(sheet.Name is null ? "The file has no rows." : $"Sheet '{sheet.Name}' has no rows.");
             return new(points, errors, warnings);
         }
+        if (sheet.Sheets.Count > 1 && options.Sheet is null)
+            warnings.Add($"Read sheet '{sheet.Name}' of {sheet.Sheets.Count} ({SheetList(sheet.Sheets)}); choose another sheet to read a different one.");
 
         var (headerIndex, header, error) = FindHeader(rows, options);
         if (error is not null)
@@ -159,6 +262,8 @@ public static class RegisterMapCsv
 
         var noAddress = new List<int>();
         var placeholders = new List<int>();
+        var continued = new List<int>();
+        var nameColumn = header.IndexOf("name");
         var renamed = new List<string>();
         int withTable = 0, modiconLike = 0;
         foreach (var row in rows.Skip(headerIndex + 1))
@@ -172,6 +277,12 @@ public static class RegisterMapCsv
             try
             {
                 var raw = Cell("name");
+                // A workbook name cell merged down several rows names one point (a 32-bit value listed register by register).
+                if (row.Merged?.Contains(nameColumn) == true)
+                {
+                    continued.Add(row.Line);
+                    continue;
+                }
                 // Section headings ("Measurements") and notes have no address; reserved gaps hold no value.
                 // A heading may sit in any column, so a row with a single cell is one too.
                 if (row.Cells.Count(c => c.Trim().Length > 0) <= 1 || (Cell("address").Length == 0 && raw.Length > 0))
@@ -242,6 +353,7 @@ public static class RegisterMapCsv
                 "import with Modicon references on (--modicon) if the manual means references.");
         if (noAddress.Count > 0) warnings.Add($"{noAddress.Count} row(s) without an address skipped (headings or notes?): {Lines(noAddress)}.");
         if (placeholders.Count > 0) warnings.Add($"{placeholders.Count} reserved/spare row(s) skipped: {Lines(placeholders)}.");
+        if (continued.Count > 0) warnings.Add($"{continued.Count} row(s) under a merged name cell skipped; the point named above covers them: {Lines(continued)}.");
         if (renamed.Count > 0)
             warnings.Add($"{renamed.Count} name(s) changed to letters, digits, '_' and '.' so formulas can use them (the sheet's name is kept in the description): {string.Join(", ", renamed.Take(3))}{(renamed.Count > 3 ? " …" : "")}.");
         return new(points, errors, warnings);
@@ -251,9 +363,12 @@ public static class RegisterMapCsv
     /// The header row the import would use and the field each column fills, with a sample value per column, for
     /// choosing columns by hand. Null when the file has no rows.
     /// </summary>
-    public static CsvLayout? Inspect(string text, CsvImportOptions? options = null)
+    public static CsvLayout? Inspect(string text, CsvImportOptions? options = null) => Inspect(Read(text), options);
+
+    /// <inheritdoc cref="Inspect(string, CsvImportOptions?)"/>
+    public static CsvLayout? Inspect(RegisterMapSheet sheet, CsvImportOptions? options = null)
     {
-        var rows = ReadTable(text);
+        var rows = sheet.Rows;
         if (rows.Count == 0) return null;
         var (index, fields, error) = FindHeader(rows, options ?? new CsvImportOptions());
         var header = rows[index];
@@ -267,7 +382,8 @@ public static class RegisterMapCsv
         return new CsvLayout(header.Line, headers, [.. Enumerable.Range(0, width).Select(i => i < fields.Count ? fields[i] : null)], samples, error);
     }
 
-    public static CsvLayout? InspectFile(string path, CsvImportOptions? options = null) => Inspect(File.ReadAllText(path), options);
+    /// <summary><see cref="Inspect(RegisterMapSheet, CsvImportOptions?)"/> of a CSV file or workbook; see <see cref="ReadFile"/> for what it throws.</summary>
+    public static CsvLayout? InspectFile(string path, CsvImportOptions? options = null) => Inspect(ReadFile(path, options), options);
 
     /// <summary>Spreadsheet column letters: 0 → A, 25 → Z, 26 → AA.</summary>
     public static string ColumnLetter(int index)
@@ -277,15 +393,19 @@ public static class RegisterMapCsv
         return s;
     }
 
-    private static List<(int Line, List<string> Cells)> ReadTable(string text)
+    private static List<SheetRow> ReadTable(string text)
     {
         text = text.TrimStart('﻿');
         var separator = DetectSeparator(text);
-        return [.. ReadRows(text, separator).Where(r => !(r.Cells.Count == 0 || r.Cells.All(string.IsNullOrWhiteSpace) || r.Cells[0].TrimStart().StartsWith('#')))];
+        return Usable(ReadRows(text, separator));
     }
 
+    /// <summary>Rows with a value that aren't '#' comments.</summary>
+    private static List<SheetRow> Usable(IEnumerable<SheetRow> rows) =>
+        [.. rows.Where(r => !(r.Cells.Count == 0 || r.Cells.All(string.IsNullOrWhiteSpace) || r.Cells[0].TrimStart().StartsWith('#')))];
+
     /// <summary>Row index of the header and the field of each of its columns; an error when there's no usable one.</summary>
-    private static (int Index, List<string?> Fields, string? Error) FindHeader(List<(int Line, List<string> Cells)> rows, CsvImportOptions options)
+    private static (int Index, List<string?> Fields, string? Error) FindHeader(List<SheetRow> rows, CsvImportOptions options)
     {
         foreach (var key in options.Columns?.Keys ?? [])
             if (!Columns.Contains(key, StringComparer.OrdinalIgnoreCase))
@@ -636,7 +756,7 @@ public static class RegisterMapCsv
     }
 
     /// <summary>RFC 4180 rows: quoted fields may hold separators, quotes ("") and line breaks.</summary>
-    private static IEnumerable<(int Line, List<string> Cells)> ReadRows(string text, char separator)
+    private static IEnumerable<SheetRow> ReadRows(string text, char separator)
     {
         var cells = new List<string>();
         var cell = new StringBuilder();
@@ -664,7 +784,7 @@ public static class RegisterMapCsv
             {
                 cells.Add(cell.ToString());
                 cell.Clear();
-                yield return (rowLine, cells);
+                yield return new SheetRow(rowLine, cells);
                 cells = [];
                 line++;
                 rowLine = line;
@@ -674,7 +794,7 @@ public static class RegisterMapCsv
         if (cell.Length > 0 || cells.Count > 0)
         {
             cells.Add(cell.ToString());
-            yield return (rowLine, cells);
+            yield return new SheetRow(rowLine, cells);
         }
     }
 }
