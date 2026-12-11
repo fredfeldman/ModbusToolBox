@@ -96,6 +96,9 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
     [ObservableProperty] private int? _listeningPort;
 
     public bool IsStopped => !IsRunning;
+
+    /// <summary>Asks whether a profile's C# script (full path) may run; the window asks the person. Null: scripts never run.</summary>
+    public Func<string, bool>? AllowScript { get; set; }
     public ObservableCollection<FaultRule> Faults { get; } = [];
 
     /// <summary>Addresses that follow a function or formula, on every simulated unit.</summary>
@@ -119,7 +122,7 @@ public sealed partial class SimulatorViewModel : ObservableObject, IAsyncDisposa
             var units = ParseUnits(Units);
             var profile = string.IsNullOrWhiteSpace(ProfilePath) ? null : Engine.Emulation.ProfileLibrary.Resolve(ProfilePath.Trim());
             var sim = new ModbusSimulator { UnknownUnit = UnknownUnit, Roles = Link.IsTls ? Link.CreateRoles() : null };
-            foreach (var u in units) sim.AddDevice(u, profile);
+            foreach (var u in units) ScriptTrust.Run(() => sim.AddDevice(u, profile), AllowScript);
             foreach (var f in Faults) sim.Faults.Add(f);
             foreach (var d in sim.Devices.Values)
                 foreach (var s in Sources) s.ApplyTo(d.Data);

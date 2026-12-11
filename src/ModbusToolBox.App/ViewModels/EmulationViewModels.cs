@@ -195,6 +195,10 @@ public sealed partial class EmulationViewModel : ObservableObject, IAsyncDisposa
     }
 
     public bool IsStopped => !IsRunning;
+
+    /// <summary>Asks whether a profile's C# script (full path) may run; the window asks the person. Null: scripts never run.</summary>
+    public Func<string, bool>? AllowScript { get; set; }
+
     public ObservableCollection<LibraryProfile> Library { get; } = [];
     public ObservableCollection<EmulatedDeviceViewModel> Devices { get; } = [];
     public BoundedLog Activity { get; } = new(2000);
@@ -270,7 +274,7 @@ public sealed partial class EmulationViewModel : ObservableObject, IAsyncDisposa
             var plant = UsePlant
                 ? PlantFile.Load(string.IsNullOrWhiteSpace(PlantPath) ? throw new FormatException("Choose a plant file.") : PlantPath)
                 : BuildQuickPlant();
-            var runner = await PlantRunner.StartAsync(plant);
+            var runner = await ScriptTrust.RunAsync(() => PlantRunner.StartAsync(plant), AllowScript);
             _runner = runner;
             Devices.Clear();
             foreach (var e in runner.Endpoints)
@@ -505,6 +509,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
         if (p.OnWrite.Count > 0) parts.Add($"{p.OnWrite.Count} write rule(s)");
         if (p.Quirks.Count > 0) parts.Add($"quirks: {string.Join(", ", p.Quirks.Select(q => q.Kind))}");
         if (p.Blocks.Count > 0) parts.Add($"{p.Blocks.Count} plain block(s)");
+        if (p.Script is { } script) parts.Add($"C# script {script}");
         return parts.Count == 0 ? "No state machine, write rules or quirks; add them on the JSON page." : "Also in this profile (edit on the JSON page): " + string.Join("; ", parts) + ".";
     }
 

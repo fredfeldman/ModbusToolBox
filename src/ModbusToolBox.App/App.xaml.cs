@@ -9,6 +9,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        Scripting.CSharpDeviceScripts.Register();
         DispatcherUnhandledException += (_, args) =>
         {
             MessageBox.Show(args.Exception.Message, "Modbus Tool Box", MessageBoxButton.OK, MessageBoxImage.Error);

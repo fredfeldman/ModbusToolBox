@@ -231,7 +231,7 @@ public sealed class SimulatedDevice
             if (decodeError is not null)
                 return Finish(null, Exception(pduCopy[0], decodeError.SuggestedException), broadcast, decodeError.Message);
 
-            var (reply, note) = Execute(request!);
+            var (reply, note) = Execute(request!, pduCopy);
             return Finish(request, reply, broadcast, note);
         }
     }
@@ -277,10 +277,19 @@ public sealed class SimulatedDevice
         return new DeviceReply(request, response, note);
     }
 
-    private (byte[]? Reply, string? Note) Execute(ModbusRequest request)
+    private (byte[]? Reply, string? Note) Execute(ModbusRequest request, byte[] pdu)
     {
         var fc = (byte)request.Function;
         var link = Profile.Link;
+
+        // The state machine, generated values and script timers move on; then the script sees the request first.
+        Runtime?.Refresh();
+        if (Runtime?.ScriptRequest(request, pdu) is { } scripted)
+        {
+            if (scripted.ExceptionCode is { } code) return (Exception(fc, code), $"Script: exception {(byte)code:X2}.");
+            return scripted.ResponsePdu is { } answer ? (answer, "Script reply.") : (null, "Script: no reply.");
+        }
+
         if (request is RawRequest || (link.SupportedFunctions is { } supported && !supported.Contains(fc)))
             return (Exception(fc, ExceptionCode.IllegalFunction), "Function not supported by this device.");
 
@@ -290,12 +299,8 @@ public sealed class SimulatedDevice
         if (link.MaxQuantity?.TryGetValue(fc, out var max) == true && Quantity(request) is { } qty && qty > max)
             return (Exception(fc, ExceptionCode.IllegalDataValue), $"Quantity {qty} is over this device's limit of {max}.");
 
-        if (Runtime is { } runtime)
-        {
-            runtime.Refresh();
-            if (runtime.StateException is { } busy)
-                return (Exception(fc, busy), $"State {runtime.State} answers every request with exception {(byte)busy:X2}.");
-        }
+        if (Runtime is { StateException: { } busy } runtime)
+            return (Exception(fc, busy), $"State {runtime.State} answers every request with exception {(byte)busy:X2}.");
 
         try
         {

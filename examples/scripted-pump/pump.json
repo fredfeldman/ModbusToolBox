@@ -1,0 +1,16 @@
+{
+  "$schema": "../../schemas/device-profile.schema.json",
+  "schemaVersion": 2,
+  "name": "Scripted pump (example)",
+  "description": "Example of the C# script hook: an unlock sequence for settings and a vendor function code, which the rest of the profile can't declare. Run with: mbtb emulate --tcp 1502 -P examples/scripted-pump/pump.json --allow-scripts",
+  "source": "example",
+  "script": "pump.csx",
+  "points": [
+    { "name": "Running", "table": "coils", "address": 0 },
+    { "name": "Speed", "address": 0, "unit": "rpm", "min": 0, "max": 3000 },
+    { "name": "Locked", "address": 10, "value": 1, "access": "readOnly", "enum": { "0": "Unlocked", "1": "Locked" } },
+    { "name": "Unlock", "address": 11, "access": "writeOnly" },
+    { "name": "MaxSpeed", "address": 20, "unit": "rpm", "value": 2800, "nonVolatile": true },
+    { "name": "RunHours", "table": "inputRegisters", "address": 0, "type": "u32", "scale": 0.01, "unit": "h", "nonVolatile": true }
+  ]
+}

@@ -247,7 +247,9 @@ public sealed class PlantRunner : IAsyncDisposable
                 throw new FormatException($"{where}: {ex.Message}", ex);
             }
 
-            var device = sim.AddDevice(d.Unit, profile);
+            SimulatedDevice device;
+            try { device = sim.AddDevice(d.Unit, profile); }
+            catch (DeviceScriptException ex) { throw ex.WithPrefix(where); }
             if (d.Replay is { } capture)
             {
                 var path = Path.IsPathRooted(capture) || Plant.BaseDirectory is null ? capture : Path.Combine(Plant.BaseDirectory, capture);

@@ -31,9 +31,15 @@ public sealed class DeviceRuntime : IFormulaContext
     private long _stateEnteredUs;
     private double _writtenValue;
     private bool _inRefresh;
+    private readonly ScriptDevice? _script;
 
+    /// <summary>
+    /// Builds the runtime. A profile with a script needs the script to be trusted and to compile
+    /// (<see cref="DeviceScriptException"/> otherwise); its top-level code runs here.
+    /// </summary>
     public DeviceRuntime(DeviceProfile profile, DataStore data, Func<long>? clockUs = null)
     {
+        var script = profile.Script is null ? null : DeviceScripts.Load(profile);
         _profile = profile;
         _data = data;
         _clockUs = clockUs ?? (() => Transport.MonotonicClock.NowUs);
@@ -60,14 +66,32 @@ public sealed class DeviceRuntime : IFormulaContext
                 string.IsNullOrWhiteSpace(rule.Condition) ? null : Expression.Parse(rule.Condition),
                 [.. rule.Actions.Select(a => (a, a.Value is { } v ? Expression.Parse(v.Text) : null))]));
 
-        lock (_gate) Reset(keepNonVolatile: false);
+        lock (_gate)
+        {
+            Reset(keepNonVolatile: false);
+            if (script is null) return;
+            var path = DeviceScripts.PathOf(profile)!;
+            _script = new ScriptDevice(this, data, path);
+            try
+            {
+                using var scope = _script.Enter();
+                script(_script);
+            }
+            catch (Exception ex) when (ex is not DeviceScriptException)
+            {
+                throw new DeviceScriptException($"Script {path} failed while starting: {ex.GetType().Name}: {ex.Message}", path, inner: ex);
+            }
+        }
     }
 
     /// <summary>A runtime when the profile has anything for one to do, else null.</summary>
     public static DeviceRuntime? Create(DeviceProfile profile, DataStore data, Func<long>? clockUs = null) =>
-        profile.Points.Count > 0 || profile.StateMachine is not null || profile.OnWrite.Count > 0
+        profile.Points.Count > 0 || profile.StateMachine is not null || profile.OnWrite.Count > 0 || profile.Script is not null
             ? new DeviceRuntime(profile, data, clockUs)
             : null;
+
+    /// <summary>The profile's script, when it has one.</summary>
+    public ScriptDevice? Script => _script;
 
     public IReadOnlyList<PointDefinition> Points => _profile.Points;
 
@@ -82,6 +106,13 @@ public sealed class DeviceRuntime : IFormulaContext
     public event Action<string>? Note;
 
     public PointDefinition? FindPoint(string name) => _points.GetValueOrDefault(name);
+
+    internal long NowUs => _clockUs();
+
+    /// <summary>Seconds since start or the last power cycle.</summary>
+    internal double Seconds => (_clockUs() - _originUs) / 1e6;
+
+    internal void ScriptNote(string text) => RaiseNote(text);
 
     // ---------------- IFormulaContext ----------------
 
@@ -109,6 +140,7 @@ public sealed class DeviceRuntime : IFormulaContext
                 var now = _clockUs();
                 foreach (var (p, formula, playback) in _generated)
                     WriteValueCore(p, Generate(p, p.Source!, formula, playback, now));
+                _script?.RunUpdate(now);
             }
             finally
             {
@@ -195,17 +227,31 @@ public sealed class DeviceRuntime : IFormulaContext
                 }
                 _writtenValue = 0;
             }
+
+            if (_script is not null)
+                foreach (var p in _profile.Points)
+                    if (p.Overlaps(table, start, count))
+                        _script.RunWrite(p, ReadValueCore(p));
         }
+    }
+
+    /// <summary>The script's answer to a request, or null to handle it as usual. Call after <see cref="Refresh"/>.</summary>
+    public ScriptReply? ScriptRequest(ModbusRequest request, byte[] pdu)
+    {
+        if (_script is not { HandlesRequests: true }) return null;
+        lock (_gate) return _script.RunRequest(new ScriptRequest(request, pdu));
     }
 
     // ---------------- live control ----------------
 
-    public void ForceState(string state)
+    public void ForceState(string state) => GoTo(state, "forced");
+
+    internal void GoTo(string state, string why)
     {
         lock (_gate)
         {
             if (!_stateSets.ContainsKey(state)) throw new ArgumentException($"No state '{state}'.", nameof(state));
-            Enter(state, "forced");
+            Enter(state, why);
         }
     }
 
@@ -219,6 +265,7 @@ public sealed class DeviceRuntime : IFormulaContext
     {
         Reset(keepNonVolatile: true);
         RaiseNote("Power cycle: volatile values reset.");
+        _script?.RunPowerCycle(_clockUs());
     }
 
     /// <summary>Sets a point by hand: a number in engineering units, an enum label, ON/OFF, or text for ascii points.</summary>

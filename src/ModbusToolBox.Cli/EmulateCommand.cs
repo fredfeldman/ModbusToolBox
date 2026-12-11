@@ -37,11 +37,12 @@ internal static class EmulateCommand
         var quiet = new Option<bool>("--quiet", "-q") { Description = "Don't log each request." };
         var status = new Option<double>("--status") { Description = "Print every device's state and point values this often (seconds)." };
         var project = new Option<string?>("--project") { Description = "Run the project's emulation (its plant file, or its profile on its listener)." };
+        var allowScripts = CliApp.AllowScriptsOption();
 
-        var cmd = new Command("emulate", "Run emulated devices from a plant file or a profile: points, state machines, write rules, quirks, replays.");
+        var cmd = new Command("emulate", "Run emulated devices from a plant file or a profile: points, state machines, write rules, quirks, scripts, replays.");
         cmd.Add(plantArg);
         foreach (var o in new Option[] { tcp, udp, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits,
-                     profile, units, replay, replayUnit, fallback, faults, duration, quiet, status, tls, project })
+                     profile, units, replay, replayUnit, fallback, faults, duration, quiet, status, tls, project, allowScripts })
             cmd.Add(o);
         tlsOpts.AddServerOptions(cmd);
 
@@ -75,6 +76,7 @@ internal static class EmulateCommand
                 plant = plant with { Endpoints = [.. plant.Endpoints.Select(e => e with { Faults = [.. e.Faults ?? [], .. extra] })] };
 
             PlantRunner runner;
+            DeviceScripts.TrustAll = r.GetValue(allowScripts);
             try { runner = await PlantRunner.StartAsync(plant); }
             catch (Exception ex) when (ex is FormatException or JsonException or FileNotFoundException or InvalidDataException)
             {
@@ -103,6 +105,7 @@ internal static class EmulateCommand
                         {
                             var what = device.Replay is { } rs ? $"replay of {def.Replay} ({rs.Exchanges.Count} exchanges)" : device.Profile.Name;
                             output.WriteLine($"    unit {device.UnitId}: {def.Name ?? what}{(def.Name is null ? "" : $" — {what}")}");
+                            if (device.Runtime?.Script is { } script) output.WriteLine($"      script {script.ScriptPath}");
                             foreach (var q in device.Profile.Quirks) output.WriteLine($"      quirk {q}: {q.Breaks}");
                             if (device.Profile.Draft) output.WriteLine("      draft profile: not yet verified against the real device.");
                         }
@@ -261,7 +264,9 @@ internal static class EmulateCommand
                 try
                 {
                     var p = ProfileLibrary.Resolve(f, Directory.GetCurrentDirectory());
+                    DeviceScripts.Check(p); // compiles only; nothing in the script runs
                     output.WriteLine($"{f}: OK — {Summarise(p)}");
+                    if (DeviceScripts.PathOf(p) is { } script) output.WriteLine($"  script {script} compiles; it runs only with --allow-scripts.");
                     foreach (var q in p.Quirks) output.WriteLine($"  quirk {q}: {q.Breaks}");
                     if (p.Draft) output.WriteLine("  draft: not yet verified against the real device.");
                 }

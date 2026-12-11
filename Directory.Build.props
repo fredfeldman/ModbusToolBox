@@ -12,5 +12,7 @@
     <Company>Modbus Tool Box</Company>
     <Copyright>Copyright © 2026</Copyright>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- The UI is English; leave out the translated resources packages such as Roslyn ship. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 </Project>

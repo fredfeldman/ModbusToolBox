@@ -55,6 +55,12 @@ public sealed record DeviceProfile
     /// <summary>Known non-compliant behaviour of the real device.</summary>
     public List<Quirk> Quirks { get; init; } = [];
 
+    /// <summary>
+    /// C# script (.csx, relative to the profile file) for behaviour the rest of the profile can't declare.
+    /// It runs with the user's permissions, so it only runs once allowed (see <see cref="DeviceScripts"/>).
+    /// </summary>
+    public string? Script { get; init; }
+
     /// <summary>Folder of the file the profile was loaded from; playback CSV paths are relative to it.</summary>
     [JsonIgnore]
     public string? BaseDirectory { get; init; }

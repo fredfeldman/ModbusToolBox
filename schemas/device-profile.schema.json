@@ -643,6 +643,12 @@
         }
       }
     },
+    "script": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "$schema": {
       "type": "string"
     }

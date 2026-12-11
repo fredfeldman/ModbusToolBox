@@ -30,6 +30,7 @@ public static class CliApp
 
     public static RootCommand Build(TextWriter output)
     {
+        Scripting.CSharpDeviceScripts.Register();
         var root = new RootCommand("Modbus Tool Box: test and troubleshoot Modbus RTU, ASCII and TCP devices.");
         root.Add(BuildRead(output));
         root.Add(BuildWrite(output));
@@ -53,6 +54,12 @@ public static class CliApp
         root.Add(ProjectCommand.BuildMap(output));
         return root;
     }
+
+    /// <summary>Profile scripts run in-process with the user's permissions, so they need this flag.</summary>
+    internal static Option<bool> AllowScriptsOption() => new("--allow-scripts")
+    {
+        Description = "Run the C# scripts of profiles. A script can do anything you can; read it first, and don't allow scripts from files you were sent.",
+    };
 
     // ---------------- read ----------------
 

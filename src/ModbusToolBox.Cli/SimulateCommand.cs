@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Net;
 using ModbusToolBox.Engine;
+using ModbusToolBox.Engine.Emulation;
 using ModbusToolBox.Engine.Simulation;
 using ModbusToolBox.Protocol;
 
@@ -38,9 +39,10 @@ internal static class SimulateCommand
         unknown.AcceptOnlyFromAmong("ignore", "0a", "0b");
         var duration = new Option<double>("--duration") { Description = "Stop after this many seconds (0 = run until Ctrl+C)." };
         var quiet = new Option<bool>("--quiet", "-q") { Description = "Don't log each request." };
+        var allowScripts = CliApp.AllowScriptsOption();
 
         var cmd = new Command("simulate", "Simulate one or more slave devices (all function codes, FC 08 counters, event log) with optional fault injection.");
-        foreach (var o in new Option[] { tcp, udp, tls, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits, units, profile, faults, sources, unknown, duration, quiet })
+        foreach (var o in new Option[] { tcp, udp, tls, serial.Serial, serial.FramingOpt, serial.Baud, serial.ParityOpt, serial.DataBits, serial.StopBits, units, profile, faults, sources, unknown, duration, quiet, allowScripts })
             cmd.Add(o);
         tlsOpts.AddServerOptions(cmd);
 
@@ -75,7 +77,12 @@ internal static class SimulateCommand
                 },
                 Roles = roles,
             };
-            foreach (var u in ParseUnits(r.GetValue(units)!)) sim.AddDevice(u, deviceProfile);
+            DeviceScripts.TrustAll = r.GetValue(allowScripts);
+            try
+            {
+                foreach (var u in ParseUnits(r.GetValue(units)!)) sim.AddDevice(u, deviceProfile);
+            }
+            catch (DeviceScriptException ex) { throw new UsageException(ex.Message); }
             foreach (var f in r.GetValue(faults) ?? [])
             {
                 try { sim.Faults.Add(FaultRule.Parse(f)); }

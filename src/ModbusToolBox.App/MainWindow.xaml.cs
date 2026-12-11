@@ -21,10 +21,20 @@ public partial class MainWindow : Window
         InitializeComponent();
         _vm = new MainViewModel(new WpfDispatcher(Dispatcher));
         DataContext = _vm;
+        _vm.Emulation.AllowScript = _vm.Simulator.AllowScript = AskScript;
         // mbtb-app.exe project.mbtb.json opens the project.
         if (Environment.GetCommandLineArgs() is [_, var path, ..] && System.IO.File.Exists(path))
             Loaded += async (_, _) => await _vm.OpenProjectAsync(path);
     }
+
+    /// <summary>A profile's C# script runs in-process with the person's permissions, so they decide (PLAN.md §3.3).</summary>
+    private bool AskScript(string path) =>
+        MessageBox.Show(this,
+            $"The device profile runs this C# script:{Environment.NewLine}{Environment.NewLine}{path}{Environment.NewLine}{Environment.NewLine}" +
+            "A script runs inside Modbus Tool Box with your permissions and can do anything you can. " +
+            "Only allow scripts you wrote or have read, never ones from files you were sent." + Environment.NewLine + Environment.NewLine +
+            "Run it (and allow it again until the app is closed)?",
+            "Run a profile script?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
 
     /// <summary>The product version, e.g. "1.0.0".</summary>
     public static string AppVersion => MainViewModel.AppVersion;

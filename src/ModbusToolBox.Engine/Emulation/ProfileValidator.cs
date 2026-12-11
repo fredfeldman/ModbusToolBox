@@ -12,6 +12,9 @@ public static class ProfileValidator
     {
         var errors = new List<string>();
 
+        if (profile.Script is { } script && (script.Trim().Length == 0 || script.IndexOfAny(Path.GetInvalidPathChars()) >= 0))
+            errors.Add($"Script '{script}' isn't a file path.");
+
         foreach (var b in profile.Blocks)
         {
             if (b.Count < 1 || b.Start + b.Count > 0x10000)

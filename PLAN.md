@@ -28,7 +28,7 @@ map and `read`/`write --point`, `mbtb poll`; register map CSV import/export, `mb
 profile editor; rolling JSON-lines traffic log for the master and the monitor, `--log`) implemented, plus
 simulator value sources (counter, ramp, sine, random or a formula per address range, in the Simulator tab, `mbtb simulate --source`,
 project files and profile blocks), and vendor register map import (column choice, title/heading/reserved rows,
-ranges, function codes, Excel workbooks read directly; `mbtb map columns`, the profile editor's import dialog), 697 tests passing. The [MB-SEC] code has only been run against
+ranges, function codes, Excel workbooks read directly; `mbtb map columns`, the profile editor's import dialog), and the C# script hook of profiles (`"script"`, run only when allowed), 705 tests passing. The [MB-SEC] code has only been run against
 our own TLS server, not a third-party device. The compliance check passes our simulator with 0 failures on TCP,
 RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
 third-party devices. Serial auto-detect is tested against a simulated mismatched line
@@ -40,8 +40,8 @@ was tried live on the loopback adapter only.
 The simulator runs
 on the first version of the device-profile schema (§3.3), with the generic device as the default
 profile. Serial code paths are tested over an in-memory pipe; the serial port itself is still untried
-on real hardware or a com0com pair. Simulator values follow functions or formulas; the C# script hook
-(§3.3) is still deferred. Date: 2026-12-07.
+on real hardware or a com0com pair. Simulator values follow functions, formulas or a profile's C# script
+(§3.3). Date: 2026-12-09.
 
 ---
 
@@ -89,7 +89,7 @@ equivalents and are only needed for edge-case disputes.
 | Tests | xUnit + com0com virtual null-modem pairs for serial loopback | Runs on one PC with no hardware |
 | CLI | `System.CommandLine` | Same engine scriptable from a terminal or CI |
 | Profiles | JSON with a published JSON Schema | Editable by hand or in the UI, validated on load, diff-friendly in git |
-| Emulation scripts | Roslyn C# scripting (`Microsoft.CodeAnalysis.CSharp.Scripting`) | Same language as the rest; only for behaviour the profile can't declare |
+| Emulation scripts | Roslyn (`Microsoft.CodeAnalysis.CSharp`), C# script syntax (.csx) | Same language as the rest; only for behaviour the profile can't declare. Compiled from in-memory references, since the single-file exe has no assembly paths for Roslyn's scripting host |
 
 **Existing code nearby:** `..\ModbusTool` is a clone of ClassicDIY/ModbusTool (Apache-2.0, WinForms, RTU + TCP only, no ASCII), and `..\MyModbusTool` is a partial port of it to net8.0.
 Recommendation: **write a new protocol core** (that code has no ASCII support, no timing-accurate framing and no sniffer), and borrow only UI ideas from it. Any copied file keeps its Apache-2.0 notice.
@@ -178,6 +178,17 @@ tested before the real hardware is on the bench, and field problems can be repro
   - power-cycle: reset volatile values, keep "non-volatile" ones.
 - **Known quirks** (each one marked as non-compliant, with the rule it breaks): ignores Unit ID on TCP, answers broadcast, needs a Unit ID of 1 or 255, extra delay after a write, wrong byte count on large reads, drops the TCP connection after N seconds idle, accepts only one TCP client.
 - Optional **script hook** (C#) for behaviour the declarative profile can't express.
+  Done: `"script": "device.csx"` (relative to the profile) in `ModbusToolBox.Scripting`. The top-level code runs once
+  when the device starts, after the start values and initial state, and registers handlers: `OnUpdate` (before every
+  request), `Every(ms, …)` (checked before every request; missed runs catch up, up to 1000), `OnWrite(point, v => …)`
+  (after the write rules), `OnRequest(r => …)` (sees every request first; returns `ScriptReply.Pdu(…)`,
+  `.Exception(code)`, `.None` or null for the usual handling, so vendor function codes work) and `OnPowerCycle`.
+  Functions: `Get`/`Set`/`GetText`/`SetText` by point name, `Hr`/`Ir`/`Coil`/`Di` and `SetHr`/… by address, `T`,
+  `State`, `StateSeconds`, `GoTo`, `PowerCycle`, `Log`, `Random`. A handler that throws is noted in the activity log
+  (`OnRequest` then answers 04); the device keeps running. Compiled once per file version and shared by every device
+  using it; `#load` works, `#r` doesn't. `mbtb profile check` compiles the script without running it. Example:
+  `examples/scripted-pump` (an unlock sequence and a vendor function code 0x41). A script runs in the device's lock
+  and isn't time-limited: an endless loop stops that device.
 
 **Building profiles:**
 - Write by hand in the profile editor (grid of points + identity + behaviour).
@@ -199,7 +210,7 @@ Done in M7:
 - Learned profiles (`mbtb learn`, live or `--capture`) are drafts with points named HR_n/IR_n/C_n/DI_n; FC06 is assumed when FC03 works, because the probe never writes.
 - Replay matches each request to the next recorded exchange with the same PDU (wrapping around), with the recorded reply time; garbled replies are replayed on serial only. Unmatched requests get no reply, or the profile's answer with `--replay-fallback`.
 - SunSpec: models 1 and 103 are built in; other models load from the SunSpec models repository's JSON files. Scale-factor points set the scale of the points that use them.
-- Vendor CSV and Excel import: done (see §3.10). Deferred: the C# script hook (Roslyn).
+- Vendor CSV and Excel import: done (see §3.10). The C# script hook: done (above).
 
 ### 3.4 Bus monitor (sniffer)
 - **Serial (passive):** listen on an RS-485 tap; split frames by t1.5/t3.5 silent intervals (RTU) or `:` … CR LF (ASCII); µs timestamps; match each request to its response; flag CRC/LRC errors, timing violations, orphan replies, and two masters talking at once.
@@ -259,7 +270,7 @@ Done in M10:
 - Excel workbooks (.xlsx, .xlsm) are read directly, without Excel or a third-party library (the file is a zip of XML parts): cell values as stored (shared, inline and rich strings, numbers in invariant form, TRUE/FALSE, formulas by their last calculated value), with the sheet's row numbers as line numbers. The first visible sheet with a header row is read unless `--sheet NAME|N` (or the dialog) chooses another; hidden sheets can be named. A cell merged down several rows fills each of them (a table name beside a block), and rows under a merged name cell are skipped as part of the point above. Workbooks are recognised by content, whatever the extension; an old .xls says to save as .xlsx or CSV. Files Excel has open are read alongside it. Checked against a workbook written by Excel itself.
 - Traffic log: JSON lines with the same fields as the monitor's `.jsonl` export, files named `master-`/`monitor-yyyyMMdd-HHmmss-fffZ.jsonl` in UTC (local time repeats an hour when daylight saving ends; names without the Z, from before, are left alone), a new file at the size limit (default 10 MB) and the oldest deleted past the file count (default 10), except a file another program is still writing (a viewer reading one doesn't count); files are never renamed, so a reader can tail the newest. The monitor log holds each record until its reply or "no reply" issue is known. In the app each tab has a Log switch with folder and limits; on the CLI `--log <folder> --log-size <MB> --log-files <n>`.
 - Opening a project in the app: the Master tab takes the master's connection, else its tag-map device's, else the project's only one (and saves back to it); a device on another connection than the master's, or whose profile won't load, isn't loaded as the tag map but is kept unchanged when the project is saved. The device's point list limits the tag map in the app as on the CLI. `mbtb poll --project --groups` polls the master's poll groups on the master's connection, chosen the same way.
-- Not done: the C# script hook and YAML sequences stay deferred; a project doesn't hold the Discovery tab or the frame tools.
+- Not done: YAML sequences stay deferred; a project doesn't hold the Discovery tab or the frame tools.
 
 ---
 
@@ -343,6 +354,9 @@ simulator's data tables are just a "generic device" profile rather than a separa
 - **Emulation fidelity:** a profile is only as accurate as its source (vendor manual or a learned capture). Mark each profile with its source and how it was checked, and flag learned profiles as drafts until verified against the real device.
 - **Vendor names in profiles:** shipped profiles stay generic ("Generic 3-phase meter"); profiles of named vendor products are user-created and kept in the user's project, not the shipped library.
 - **Script hooks** run user C# code in-process; load only scripts from the user's own project and never from received files without asking.
+  Done: a script never runs unless allowed: `--allow-scripts` on `mbtb emulate`/`simulate` (for that command only), or a
+  Yes to the app's question, which names the script file and holds until the app closes. Loading, showing and checking
+  a profile never runs its script. There is no sandbox: an allowed script can do anything the user can.
 - **[MB-SEC] test partners** are rare; build our own TLS server in the simulator for loopback tests. Done in M9; no third-party [MB-SEC] device or client has been tried yet.
 - **Code signing:** `build/package.ps1` signs the executables and the MSIX with signtool. A release needs a real code-signing certificate (`-CertificatePath`, plus `-TimestampUrl`); `-DevCertificate` makes a self-signed one for testing, and that MSIX only installs where the person has trusted its certificate themselves.
 
@@ -354,4 +368,4 @@ simulator's data tables are just a "generic device" profile rather than a separa
 2. License for this project (Apache-2.0 would match the code nearby).
 3. ~~Whether the PCAPNG serial wrapping should target Wireshark's existing dissector or a custom Lua dissector.~~ Decided in M5: Wireshark's built-in dissectors through exported PDUs (link type 252): serial frames go to `mbrtu` (ASCII frames as their RTU equivalent, original text in the packet comment), TCP to `mbtcp` with the server port written as 502. No Lua needed. Raw captures on another port need Preferences › Protocols › Modbus/TCP port (tshark `-o mbtcp.tcp.port:N`); the export adds a comment saying so.
 4. Which device types to include first in the shipped profile library.
-5. Whether emulation scripting is C# (recommended) or a sandboxed language such as Lua, if profiles will be shared between users.
+5. Whether emulation scripting is C# (recommended) or a sandboxed language such as Lua, if profiles will be shared between users. Decided: C#, with the allow step above instead of a sandbox.
