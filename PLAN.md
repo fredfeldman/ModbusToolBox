@@ -272,6 +272,54 @@ Done in M10:
 - Opening a project in the app: the Master tab takes the master's connection, else its tag-map device's, else the project's only one (and saves back to it); a device on another connection than the master's, or whose profile won't load, isn't loaded as the tag map but is kept unchanged when the project is saved. The device's point list limits the tag map in the app as on the CLI. `mbtb poll --project --groups` polls the master's poll groups on the master's connection, chosen the same way.
 - Not done: YAML sequences stay deferred; a project doesn't hold the Discovery tab or the frame tools.
 
+### 3.11 Integration API and MCP (planned, M11)
+Lets other programs drive the tool: a Python or pytest suite, a CI job, LabVIEW, Node-RED, a SCADA test harness. Today they can only start `mbtb` once per action, which reconnects every time and can't hold an emulator running while a test changes its values.
+
+**Shape.** ASP.NET Core (Kestrel, minimal APIs; open decision 6). HTTP + JSON on `127.0.0.1`, versioned under `/api/v1`, with an OpenAPI document; a WebSocket at `/api/v1/events` for live data. HTTP because every language and test tool can call it with no client library; JSON because profiles, plants, sequences and reports already are JSON with schemas. Errors are `application/problem+json`, with `modbusException` (code and name) when a device answered with one, so a client can tell "device said 02" from "no reply" and from "bad request".
+
+**Two hosts, one API.**
+- In the app: off by default; switched on in a Settings dialog or with `ModbusToolBox.App.exe --api [port]`. The API acts on the tabs the person sees: starting the emulator through the API starts it on the Emulation tab, a write shows in the Master tab's traffic. Calls are marshalled to the UI thread only for view-model state; Modbus I/O stays off it.
+- Headless: `mbtb serve [--port N] [--project file]`, the same endpoints without the app, for CI agents and servers. Ctrl+C stops it and everything it started.
+- Both use a new `ModbusToolBox.Api` assembly that maps routes onto an `IApiHost` interface; the app and the CLI each implement it (the app over its view models, `mbtb serve` over the engine directly). The route code, the JSON contracts and the tests are shared.
+
+**Resources (v1).**
+- `GET /status`: version, host (app or serve), project, what is running.
+- `POST /project/open`, `GET /project`: open a `.mbtb.json`; its connections and devices become addressable by name.
+- Master, on a named connection or an inline one (the same fields as a project connection): `POST /connections/{name}/read` and `/write` (table, address, count or values, data type and word order, as `mbtb read/write`), `/points/{point}` read and write through a device's profile, `/raw` (a PDU in hex, reply PDU back), `POST /devices/{name}/poll` (the tag map once). Links stay open between calls and close after an idle time; one link per connection, requests on it in turn, as in `ModbusMaster`.
+- Simulator and emulation: `POST /emulation/start` (a plant file, a profile + listener, or the project's Emulation setup), `/stop`; `GET/PUT /emulation/devices/{id}/points/{point}` (read or force a value as the device sees it), `POST …/state` (force a state-machine state), `…/power-cycle`, `…/faults` (add/clear fault rules, as the Simulator tab's fault list), `GET …/activity` (the activity log). `PUT /simulator/registers` for the plain simulator's tables.
+- Tests: `POST /tests/run` (a sequence file or an inline sequence), `/tests/compliance`, `/tests/soak`. These are **jobs**: the call returns `202` with `/jobs/{id}`; `GET` gives progress and, when done, the report (the same JSON as the CLI's, plus the JUnit and HTML files on request); `DELETE` cancels and still keeps the report so far, as Stop does today.
+- Monitor (v1 if time allows, else v1.1): start/stop a monitor or proxy from the project's Monitor setup, download the capture as PCAPNG or JSON lines.
+- Discovery (v1.1): unit scan, sweep and probe as jobs.
+
+**Events.** One WebSocket per client; the client subscribes to topics: `traffic` (each request/reply with timing, same fields as the `.jsonl` log), `values` (tag-map and poll-group values as they change), `emulation` (activity, state changes, point writes), `jobs` (progress), `stats` (the dashboard's counters once a second). Messages are JSON lines with a topic, a timestamp from the same clock as the logs and a payload. A slow client is dropped with a reason rather than slowing the engine.
+
+**Safety.**
+- Listens on loopback only. Listening on another address needs `--api-listen ADDR:PORT` and then requires TLS (the existing certificate code) as well as the token.
+- Every call needs a bearer token. It is made at first start, kept in `%LOCALAPPDATA%\ModbusToolBox\api-token` (readable only by the user), shown in the app's Settings and printed by `mbtb serve`; `--api-token-file` points at another one for CI.
+- The API can write to field devices, so a connection takes writes only if it was opened with `"allowWrites": true` or the project's connection says so; otherwise writes get `403`. Emulator and simulator writes are always allowed (they are ours).
+- Profile scripts keep their trust rule: the app asks the person, as it does today; `mbtb serve` runs scripts only with `--allow-scripts`. The API can't grant it.
+- No endpoint reads or writes arbitrary files: paths in requests must be under the project's folder or a folder given with `--api-root`; reports and captures are returned in the response, not written where the client says.
+
+**MCP server for AI assistants.** The same operations are offered over the Model Context Protocol, so an assistant such as Claude Desktop, Claude Code or an IDE agent can read a device, start an emulator, run a test and explain the report. Built with the official C# SDK (`ModelContextProtocol`, `ModelContextProtocol.AspNetCore`; check its license and version when adding it, as for the other packages) on top of `IApiHost`, so MCP and HTTP can't drift apart.
+- Transports: stdio with `mbtb mcp [--project file]` (what desktop assistants start themselves; a config snippet goes in `docs/mcp.md`), and Streamable HTTP at `/mcp` on the same server as the HTTP API, for the app and `mbtb serve`, behind the same token.
+- Tools (small, with plain descriptions and JSON Schemas from the same contracts): `status`, `list_connections`, `list_devices`, `list_profiles`, `describe_profile`; `read`, `read_points`, `write`, `write_point`, `send_raw`; `emulation_start`, `emulation_stop`, `emulation_set_point`, `emulation_force_state`, `emulation_power_cycle`, `emulation_faults`; `run_sequence`, `run_compliance`, `run_soak`, `job_status`, `job_cancel`; `decode_frame`, `crc`, `convert_value` (the frame tools, which need no device); later `scan_units` and `probe_device`. Long tests report MCP progress notifications and return the report; replies carry both readable text and the structured JSON.
+- Resources: the project, each profile and plant file, the latest reports and the dashboard's hints (`mbtb://profiles/{id}`, `mbtb://reports/{job}` …), so an assistant can read them without a tool call. Prompts: "diagnose this link" (counters + hints + a few reads), "check this device against the spec" (compliance + explanation), "draft a profile from this register map".
+- Safety, stricter than the HTTP API since a model chooses the calls: tools that change something are marked with MCP's destructive/read-only hints so the client asks the person first; writes to real devices are refused unless the server was started with `--allow-writes` *and* the connection allows writes; `send_raw` with a write function code counts as a write. The emulator and the frame tools are always allowed. Scripts keep their trust rule. Tool output is data from devices and files: descriptions tell the model not to treat text from a device (identity strings, file records) as instructions.
+- Tests: the SDK's in-memory client against the server: tool list and schemas, a read, an emulator run, a job with progress, and the write refusals; plus one run of `mbtb mcp` over stdio from a test process.
+
+**Clients and docs.** The OpenAPI document is generated (`mbtb api schema`, checked into `schemas/openapi.json`, with a test that it is up to date, as for the other schemas). `docs/api.md` walks through the common jobs with `curl` and PowerShell. `examples/api/` has a short Python script (pytest style: start an emulated drive, run a sequence, assert on the report) using only `requests` and `websockets`; no generated client library is shipped.
+
+**Tests.** Route tests run the API in-process (ASP.NET Core TestHost) against a fake `IApiHost`; integration tests run `mbtb serve`'s host against the emulator over loopback TCP: read/write by point, a job run to its report, cancel, the event stream, token and allow-writes refusals, and the OpenAPI document. The app host is tested headless over its view models, as the other app tests are.
+
+**Order of work.**
+1. `ModbusToolBox.Api` with `/status`, the token, problem details, OpenAPI; `mbtb serve`.
+2. Master read/write/raw/points on named and inline connections, link pooling, allow-writes.
+3. Emulation and simulator control; the event WebSocket with `traffic` and `emulation`.
+4. Test jobs with reports; `jobs`, `values`, `stats` events.
+5. The app host: Settings dialog, `--api`, the tabs following API actions.
+6. The MCP server: `mbtb mcp` over stdio, then `/mcp` on the HTTP host; tools, resources, prompts; `docs/mcp.md`.
+7. Docs, the Python example, then monitor and discovery (for the API and MCP together).
+
 ---
 
 ## 4. Architecture
@@ -297,6 +345,9 @@ ModbusToolBox.sln
 │  ├─ ModbusToolBox.Project      Project file model and checker, register map CSV import/export.
 │  │                             (The PCAPNG writer lives in Engine/Monitoring; the tag map in
 │  │                             Engine/Tags and the rolling log in Engine/Logging.)
+│  ├─ ModbusToolBox.Api          (planned, M11) HTTP/WebSocket integration API and MCP server
+│  │                             (ASP.NET Core): routes, MCP tools, JSON contracts and token
+│  │                             check over an IApiHost the app and the CLI each implement.
 │  ├─ ModbusToolBox.App          WPF UI (MVVM).
 │  └─ ModbusToolBox.Cli          `mbtb read|write|scan|sim|emulate|monitor|test …`
 ├─ profiles/                     Shipped device profile library (generic meter, VFD, PLC I/O,
@@ -333,6 +384,7 @@ Rules:
 | M8 | Test sequences, compliance check, soak, dashboard | JUnit report from CLI; compliance report on the simulator lists 0 failures, and injected faults are caught |
 | M9 | TLS ([MB-SEC]), UDP, polish, installer | Mutual-TLS session against a test server; signed installer/portable exe |
 | M10 | Projects & logging | Project files open/save in the app and drive the CLI; profile as master tag map; CSV register maps; rolling traffic log |
+| M11 | Integration API + MCP | `mbtb serve` and the app's `--api` answer the same `/api/v1` routes; a Python script starts an emulated drive, writes by point name, runs a sequence as a job and reads its report, and follows the event stream; writes to a connection without `allowWrites` are refused; the OpenAPI document is generated and checked; an MCP client (stdio `mbtb mcp` and HTTP `/mcp`) lists the tools, reads a device, runs a compliance check on the emulator with progress, and is refused a field-device write without `--allow-writes` |
 
 Done in M9 (release build): `powershell -File build/package.ps1 [-CertificatePath x.pfx | -DevCertificate]` publishes the app
 and `mbtb` as self-contained single-file x64 executables (no .NET install needed; about 88 MB together), signs them, zips them
@@ -358,6 +410,7 @@ simulator's data tables are just a "generic device" profile rather than a separa
   Yes to the app's question, which names the script file and holds until the app closes. Loading, showing and checking
   a profile never runs its script. There is no sandbox: an allowed script can do anything the user can.
 - **[MB-SEC] test partners** are rare; build our own TLS server in the simulator for loopback tests. Done in M9; no third-party [MB-SEC] device or client has been tried yet.
+- **Integration API (M11):** it can write to real plant equipment from a script nobody is watching; writes are off per connection unless allowed, and the server is loopback-only with a token. Driving the app's tabs from another thread risks UI races; only view-model state goes through the dispatcher, and each API call is one dispatcher hop. Adding ASP.NET Core grows both executables (to be measured, open decision 6). Through MCP a model picks the calls, so it may try writes nobody intended, or follow text a device returned; writes need two separate allows, and changing tools are marked so the client asks first. The MCP spec and the C# SDK still change between versions; keep the SDK pinned and the tool surface small.
 - **Code signing:** `build/package.ps1` signs the executables and the MSIX with signtool. A release needs a real code-signing certificate (`-CertificatePath`, plus `-TimestampUrl`); `-DevCertificate` makes a self-signed one for testing, and that MSIX only installs where the person has trusted its certificate themselves.
 
 ---
@@ -369,3 +422,5 @@ simulator's data tables are just a "generic device" profile rather than a separa
 3. ~~Whether the PCAPNG serial wrapping should target Wireshark's existing dissector or a custom Lua dissector.~~ Decided in M5: Wireshark's built-in dissectors through exported PDUs (link type 252): serial frames go to `mbrtu` (ASCII frames as their RTU equivalent, original text in the packet comment), TCP to `mbtcp` with the server port written as 502. No Lua needed. Raw captures on another port need Preferences › Protocols › Modbus/TCP port (tshark `-o mbtcp.tcp.port:N`); the export adds a comment saying so.
 4. Which device types to include first in the shipped profile library.
 5. Whether emulation scripting is C# (recommended) or a sandboxed language such as Lua, if profiles will be shared between users. Decided: C#, with the allow step above instead of a sandbox.
+6. Integration API server (§3.11): ASP.NET Core (Kestrel, minimal APIs) vs. `HttpListener`. Decided: ASP.NET Core, for real HTTP/1.1 and WebSocket handling, OpenAPI generation, TestHost for tests and the MCP SDK's HTTP transport (MIT, from Microsoft). Its cost is executable size; measure it on the first single-file publish and record it here.
+7. Whether the app's API should also control the app windows (open a tab, show a dialog), or only the tools behind them, as planned.
