@@ -365,7 +365,7 @@ simulator's data tables are just a "generic device" profile rather than a separa
 ## 7. Open decisions
 
 1. UI framework: WPF (recommended) vs. Avalonia if Linux/macOS is ever wanted.
-2. License for this project (Apache-2.0 would match the code nearby).
+2. License for this project (Apache-2.0 would match the code nearby). Decided: MIT (`LICENSE`); the libraries the builds include are listed in `THIRD-PARTY-NOTICES.txt`, and both ship in the portable zip and the MSIX.
 3. ~~Whether the PCAPNG serial wrapping should target Wireshark's existing dissector or a custom Lua dissector.~~ Decided in M5: Wireshark's built-in dissectors through exported PDUs (link type 252): serial frames go to `mbrtu` (ASCII frames as their RTU equivalent, original text in the packet comment), TCP to `mbtcp` with the server port written as 502. No Lua needed. Raw captures on another port need Preferences › Protocols › Modbus/TCP port (tshark `-o mbtcp.tcp.port:N`); the export adds a comment saying so.
 4. Which device types to include first in the shipped profile library.
 5. Whether emulation scripting is C# (recommended) or a sandboxed language such as Lua, if profiles will be shared between users. Decided: C#, with the allow step above instead of a sandbox.

@@ -10,7 +10,8 @@
     <Version>1.0.0</Version>
     <Product>Modbus Tool Box</Product>
     <Company>Modbus Tool Box</Company>
-    <Copyright>Copyright © 2026</Copyright>
+    <Copyright>Copyright © 2026 fredfeldman</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- The UI is English; leave out the translated resources packages such as Roslyn ship. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

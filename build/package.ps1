@@ -140,6 +140,8 @@ if (-not $SkipZip) {
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item $exes $stage
     foreach ($dir in 'schemas', 'sequences') { Copy-Item -Recurse (Join-Path $root $dir) (Join-Path $stage $dir) }
+    Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
+    Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.txt') $stage
     (Get-Content -Raw (Join-Path $PSScriptRoot 'portable-readme.txt')).Replace('$VERSION$', $version) |
         Set-Content -Encoding UTF8 (Join-Path $stage 'README.txt')
     $zip = Join-Path $OutputDir "ModbusToolBox-$version-$Runtime-portable.zip"
@@ -165,6 +167,8 @@ if (-not $SkipMsix) {
     if (Test-Path $layout) { Remove-Item -Recurse -Force $layout }
     New-Item -ItemType Directory -Force $layout | Out-Null
     Copy-Item $exes $layout
+    Copy-Item (Join-Path $root 'LICENSE') (Join-Path $layout 'LICENSE.txt')
+    Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.txt') $layout
     Copy-Item -Recurse (Join-Path $PSScriptRoot 'msix\Assets') (Join-Path $layout 'Assets')
     $publisher = if ($signing) { $signing.Subject } else { 'CN=Modbus Tool Box (unsigned)' }
     $publisherName = if ($signing) { $signing.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) } else { 'Modbus Tool Box' }

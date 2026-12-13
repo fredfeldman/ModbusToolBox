@@ -8,6 +8,8 @@ Nothing to install: no .NET runtime needed. Unzip anywhere and run.
   mbtb.exe                The same engine on the command line. Start with:  mbtb --help
   schemas\                JSON Schemas for device profiles, plant files and test sequences.
   sequences\              Example test sequence ('mbtb test run sequences\generic-vfd-start-stop.json').
+  LICENSE.txt             MIT License.
+  THIRD-PARTY-NOTICES.txt Licenses of the libraries included.
 
 A few commands
 --------------
