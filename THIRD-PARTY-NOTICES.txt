@@ -22,6 +22,18 @@ under the MIT License, whose text follows the list.
       https://github.com/dotnet/roslyn
       Copyright (c) Microsoft Corporation
 
+  ASP.NET Core runtime (mbtb.exe; the integration API server)
+      https://github.com/dotnet/aspnetcore
+      Copyright (c) .NET Foundation and Contributors
+
+  Microsoft.AspNetCore.OpenApi 10.0.16 (mbtb.exe)
+      https://github.com/dotnet/aspnetcore
+      Copyright (c) Microsoft Corporation
+
+  Microsoft.OpenApi 2.13.0 (OpenAPI.NET; mbtb.exe)
+      https://github.com/microsoft/OpenAPI.NET
+      Copyright (c) Microsoft Corporation
+
 Npcap, used for live capture when installed, is not included; it is a
 separate install under its own license (https://npcap.com/).
 

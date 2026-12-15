@@ -15,9 +15,11 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="ModbusToolBox.Engine.Tests" />
+    <InternalsVisibleTo Include="ModbusToolBox.Api.Tests" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\ModbusToolBox.Api\ModbusToolBox.Api.csproj" />
     <ProjectReference Include="..\ModbusToolBox.Engine\ModbusToolBox.Engine.csproj" />
     <ProjectReference Include="..\ModbusToolBox.Project\ModbusToolBox.Project.csproj" />
     <ProjectReference Include="..\ModbusToolBox.Scripting\ModbusToolBox.Scripting.csproj" />

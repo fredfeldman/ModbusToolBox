@@ -52,6 +52,8 @@ public static class CliApp
         root.Add(ProjectCommand.BuildPoll(output));
         root.Add(ProjectCommand.BuildProject(output));
         root.Add(ProjectCommand.BuildMap(output));
+        root.Add(ServeCommand.BuildServe(output));
+        root.Add(ServeCommand.BuildApi(output));
         return root;
     }
 

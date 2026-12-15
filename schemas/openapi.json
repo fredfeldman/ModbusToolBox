@@ -1,0 +1,137 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Modbus Tool Box API",
+    "description": "Drive Modbus Tool Box from other programs. Served on loopback by the app (--api) and by 'mbtb serve'. Every call needs 'Authorization: Bearer <token>'; the token is in %LOCALAPPDATA%\\ModbusToolBox\\api-token. Errors are application/problem+json.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "v1"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8502"
+    }
+  ],
+  "paths": {
+    "/api/v1/status": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Version, which program answers, the open project and what is running.",
+        "operationId": "GetStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiProject": {
+        "required": [
+          "name",
+          "path",
+          "connections",
+          "devices"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "The open project: its connections and devices can be named in later calls."
+      },
+      "ApiStatus": {
+        "required": [
+          "version",
+          "apiVersion",
+          "host",
+          "project",
+          "running"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Product version, as `mbtb --version` shows it."
+          },
+          "apiVersion": {
+            "type": "string",
+            "description": "Version of the routes and contracts (the `/api/v1` part)."
+          },
+          "host": {
+            "type": "string",
+            "description": "Which program answers: \"app\" or \"serve\"."
+          },
+          "project": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The open project, if any.",
+                "$ref": "#/components/schemas/ApiProject"
+              }
+            ]
+          },
+          "running": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the host is running (emulators, monitors, jobs), as short descriptions."
+          }
+        },
+        "description": "Reply of `GET /api/v1/status`."
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "description": "The token from the API token file.",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Status"
+    }
+  ]
+}

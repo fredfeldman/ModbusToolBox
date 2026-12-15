@@ -28,7 +28,7 @@ map and `read`/`write --point`, `mbtb poll`; register map CSV import/export, `mb
 profile editor; rolling JSON-lines traffic log for the master and the monitor, `--log`) implemented, plus
 simulator value sources (counter, ramp, sine, random or a formula per address range, in the Simulator tab, `mbtb simulate --source`,
 project files and profile blocks), and vendor register map import (column choice, title/heading/reserved rows,
-ranges, function codes, Excel workbooks read directly; `mbtb map columns`, the profile editor's import dialog), and the C# script hook of profiles (`"script"`, run only when allowed), 705 tests passing. The [MB-SEC] code has only been run against
+ranges, function codes, Excel workbooks read directly; `mbtb map columns`, the profile editor's import dialog), and the C# script hook of profiles (`"script"`, run only when allowed), and the first step of M11 (integration API server with `/status`, token and OpenAPI; `mbtb serve`, `mbtb api schema`), 726 tests passing. The [MB-SEC] code has only been run against
 our own TLS server, not a third-party device. The compliance check passes our simulator with 0 failures on TCP,
 RTU-over-TCP, UDP, RTU and ASCII, and catches every injected fault type; it has not yet been run against
 third-party devices. Serial auto-detect is tested against a simulated mismatched line
@@ -41,7 +41,7 @@ The simulator runs
 on the first version of the device-profile schema (§3.3), with the generic device as the default
 profile. Serial code paths are tested over an in-memory pipe; the serial port itself is still untried
 on real hardware or a com0com pair. Simulator values follow functions, formulas or a profile's C# script
-(§3.3). Date: 2026-12-09.
+(§3.3). Date: 2026-12-15.
 
 ---
 
@@ -272,7 +272,7 @@ Done in M10:
 - Opening a project in the app: the Master tab takes the master's connection, else its tag-map device's, else the project's only one (and saves back to it); a device on another connection than the master's, or whose profile won't load, isn't loaded as the tag map but is kept unchanged when the project is saved. The device's point list limits the tag map in the app as on the CLI. `mbtb poll --project --groups` polls the master's poll groups on the master's connection, chosen the same way.
 - Not done: YAML sequences stay deferred; a project doesn't hold the Discovery tab or the frame tools.
 
-### 3.11 Integration API and MCP (planned, M11)
+### 3.11 Integration API and MCP (M11, in progress)
 Lets other programs drive the tool: a Python or pytest suite, a CI job, LabVIEW, Node-RED, a SCADA test harness. Today they can only start `mbtb` once per action, which reconnects every time and can't hold an emulator running while a test changes its values.
 
 **Shape.** ASP.NET Core (Kestrel, minimal APIs; open decision 6). HTTP + JSON on `127.0.0.1`, versioned under `/api/v1`, with an OpenAPI document; a WebSocket at `/api/v1/events` for live data. HTTP because every language and test tool can call it with no client library; JSON because profiles, plants, sequences and reports already are JSON with schemas. Errors are `application/problem+json`, with `modbusException` (code and name) when a device answered with one, so a client can tell "device said 02" from "no reply" and from "bad request".
@@ -295,7 +295,7 @@ Lets other programs drive the tool: a Python or pytest suite, a CI job, LabVIEW,
 
 **Safety.**
 - Listens on loopback only. Listening on another address needs `--api-listen ADDR:PORT` and then requires TLS (the existing certificate code) as well as the token.
-- Every call needs a bearer token. It is made at first start, kept in `%LOCALAPPDATA%\ModbusToolBox\api-token` (readable only by the user), shown in the app's Settings and printed by `mbtb serve`; `--api-token-file` points at another one for CI.
+- Every call needs a bearer token. It is made at first start, kept in `%LOCALAPPDATA%\ModbusToolBox\api-token` (readable only by the user), shown in the app's Settings; `mbtb serve` prints the file's path, not the token, so it doesn't end up in CI logs; `--api-token-file` points at another one for CI.
 - The API can write to field devices, so a connection takes writes only if it was opened with `"allowWrites": true` or the project's connection says so; otherwise writes get `403`. Emulator and simulator writes are always allowed (they are ours).
 - Profile scripts keep their trust rule: the app asks the person, as it does today; `mbtb serve` runs scripts only with `--allow-scripts`. The API can't grant it.
 - No endpoint reads or writes arbitrary files: paths in requests must be under the project's folder or a folder given with `--api-root`; reports and captures are returned in the response, not written where the client says.
@@ -319,6 +319,8 @@ Lets other programs drive the tool: a Python or pytest suite, a CI job, LabVIEW,
 5. The app host: Settings dialog, `--api`, the tabs following API actions.
 6. The MCP server: `mbtb mcp` over stdio, then `/mcp` on the HTTP host; tools, resources, prompts; `docs/mcp.md`.
 7. Docs, the Python example, then monitor and discovery (for the API and MCP together).
+
+Done (step 1): `ModbusToolBox.Api` (ASP.NET Core slim builder, Kestrel on `localhost:8502`, 127.0.0.1 and ::1) with `GET /api/v1/status` and the OpenAPI document at `/api/v1/openapi.json`, descriptions taken from the doc comments. Every route, the OpenAPI document and unknown paths included, needs the bearer token; a missing or wrong one gets `401` problem details naming the token file, with `WWW-Authenticate: Bearer`. Unknown routes are `404` problem details, unhandled errors `500` ones. Host names other than `localhost`, `127.0.0.1` and `[::1]` get `400`, against DNS rebinding. No `appsettings.json` or `ASPNETCORE_*` variables are read, so nothing outside the code can add an endpoint; Ctrl+C stays with the program. The token file is made with owner-only access from the start (Windows ACL not inherited; mode 600 elsewhere), and tokens are compared in constant time. `mbtb serve [--port N] [--api-token-file F] [--project P]` (port 0 picks a free one; a taken port is an error) and `mbtb api schema [-o file]`, whose output is `schemas/openapi.json`, checked by a test. JSON sends nulls rather than leaving them out, so every property the document marks as required is present. 21 tests in the new `ModbusToolBox.Api.Tests` (TestHost for routes, real sockets for `serve`).
 
 ---
 
@@ -345,7 +347,7 @@ ModbusToolBox.sln
 │  ├─ ModbusToolBox.Project      Project file model and checker, register map CSV import/export.
 │  │                             (The PCAPNG writer lives in Engine/Monitoring; the tag map in
 │  │                             Engine/Tags and the rolling log in Engine/Logging.)
-│  ├─ ModbusToolBox.Api          (planned, M11) HTTP/WebSocket integration API and MCP server
+│  ├─ ModbusToolBox.Api          (M11, in progress) HTTP/WebSocket integration API and MCP server
 │  │                             (ASP.NET Core): routes, MCP tools, JSON contracts and token
 │  │                             check over an IApiHost the app and the CLI each implement.
 │  ├─ ModbusToolBox.App          WPF UI (MVVM).
@@ -422,5 +424,5 @@ simulator's data tables are just a "generic device" profile rather than a separa
 3. ~~Whether the PCAPNG serial wrapping should target Wireshark's existing dissector or a custom Lua dissector.~~ Decided in M5: Wireshark's built-in dissectors through exported PDUs (link type 252): serial frames go to `mbrtu` (ASCII frames as their RTU equivalent, original text in the packet comment), TCP to `mbtcp` with the server port written as 502. No Lua needed. Raw captures on another port need Preferences › Protocols › Modbus/TCP port (tshark `-o mbtcp.tcp.port:N`); the export adds a comment saying so.
 4. Which device types to include first in the shipped profile library.
 5. Whether emulation scripting is C# (recommended) or a sandboxed language such as Lua, if profiles will be shared between users. Decided: C#, with the allow step above instead of a sandbox.
-6. Integration API server (§3.11): ASP.NET Core (Kestrel, minimal APIs) vs. `HttpListener`. Decided: ASP.NET Core, for real HTTP/1.1 and WebSocket handling, OpenAPI generation, TestHost for tests and the MCP SDK's HTTP transport (MIT, from Microsoft). Its cost is executable size; measure it on the first single-file publish and record it here.
+6. Integration API server (§3.11): ASP.NET Core (Kestrel, minimal APIs) vs. `HttpListener`. Decided: ASP.NET Core, for real HTTP/1.1 and WebSocket handling, OpenAPI generation, TestHost for tests and the MCP SDK's HTTP transport (MIT, from Microsoft). Its cost is executable size: the compressed single-file `mbtb.exe` went from 39.9 MB to 52.4 MB (+13.1 MB) with step 1; the app will grow about the same when it gets the API.
 7. Whether the app's API should also control the app windows (open a tab, show a dialog), or only the tools behind them, as planned.

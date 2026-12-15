@@ -1,0 +1,114 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using ModbusToolBox.Api;
+using ModbusToolBox.Cli;
+using ModbusToolBox.Project;
+
+namespace ModbusToolBox.Api.Tests;
+
+/// <summary><c>mbtb serve</c> and <c>mbtb api schema</c> on a real loopback socket.</summary>
+public sealed partial class ServeCliTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "mbtb-serve-" + Guid.NewGuid().ToString("N"));
+
+    public ServeCliTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    [GeneratedRegex(@"API on (http://localhost:\d+/)api/v1")]
+    private static partial Regex ListeningLine();
+
+    private static async Task<Uri> WaitForAddress(StringWriter text, Task<int> run)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (run.IsCompleted) Assert.Fail("serve stopped early: " + text);
+            lock (text) if (ListeningLine().Match(text.ToString()) is { Success: true } m) return new Uri(m.Groups[1].Value);
+            await Task.Delay(50);
+        }
+        Assert.Fail("serve didn't start: " + text);
+        return null!;
+    }
+
+    [Fact]
+    public async Task Serve_answers_status_with_the_project_until_cancelled()
+    {
+        var projectPath = Path.Combine(_dir, "bench.mbtb.json");
+        new ProjectFile { Name = "Bench" }.Save(projectPath);
+        var tokenPath = Path.Combine(_dir, "api-token");
+
+        var text = new StringWriter();
+        using var output = TextWriter.Synchronized(text);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var run = CliApp.RunAsync(["serve", "--port", "0", "--api-token-file", tokenPath, "--project", projectPath], output, cts.Token);
+        var baseAddress = await WaitForAddress(text, run);
+
+        var token = File.ReadAllText(tokenPath).Trim();
+        using (var http = new HttpClient { BaseAddress = baseAddress })
+        {
+            using var refused = await http.GetAsync("api/v1/status");
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var doc = JsonDocument.Parse(await http.GetStringAsync("api/v1/status"));
+            Assert.Equal("serve", doc.RootElement.GetProperty("host").GetString());
+            Assert.Equal(ApiServer.ProductVersion, doc.RootElement.GetProperty("version").GetString());
+            Assert.Equal("Bench", doc.RootElement.GetProperty("project").GetProperty("name").GetString());
+            Assert.Equal(Path.GetFullPath(projectPath), doc.RootElement.GetProperty("project").GetProperty("path").GetString());
+        }
+
+        await cts.CancelAsync();
+        Assert.Equal(ExitCodes.Ok, await run);
+        var said = text.ToString();
+        Assert.Contains(tokenPath, said);
+        Assert.DoesNotContain(token, said); // the path is shown, never the token itself
+        Assert.Contains("Stopped.", said);
+
+        // The port is free again.
+        using var probe = new TcpClient();
+        await Assert.ThrowsAnyAsync<SocketException>(() => probe.ConnectAsync(IPAddress.Loopback, baseAddress.Port));
+    }
+
+    [Fact]
+    public async Task Serve_reports_a_port_in_use()
+    {
+        using var taken = new TcpListener(IPAddress.Loopback, 0);
+        taken.Start();
+        var port = ((IPEndPoint)taken.LocalEndpoint).Port;
+
+        var text = new StringWriter();
+        var exit = await CliApp.RunAsync(["serve", "--port", port.ToString(), "--api-token-file", Path.Combine(_dir, "t")], text);
+        Assert.Equal(ExitCodes.NoValidReply, exit);
+        Assert.Contains("error:", text.ToString());
+    }
+
+    [Fact]
+    public async Task Serve_refuses_a_bad_token_file()
+    {
+        var tokenPath = Path.Combine(_dir, "t");
+        File.WriteAllText(tokenPath, "too-short");
+        var text = new StringWriter();
+        Assert.Equal(ExitCodes.Usage, await CliApp.RunAsync(["serve", "--port", "0", "--api-token-file", tokenPath], text));
+        Assert.Contains("at least 32", text.ToString());
+    }
+
+    [Fact]
+    public async Task Checked_in_OpenApi_document_is_up_to_date()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "ModbusToolBox.slnx"))) root = Path.GetDirectoryName(root)!;
+        static string Normalize(string s) => s.Replace("\r\n", "\n").Trim();
+
+        var generated = await ApiDocument.GenerateAsync();
+        Assert.Equal(Normalize(File.ReadAllText(Path.Combine(root, "schemas", "openapi.json"))), Normalize(generated));
+
+        var path = Path.Combine(_dir, "openapi.json");
+        var text = new StringWriter();
+        Assert.Equal(ExitCodes.Ok, await CliApp.RunAsync(["api", "schema", "-o", path], text));
+        Assert.Equal(Normalize(generated), Normalize(File.ReadAllText(path)));
+    }
+}
