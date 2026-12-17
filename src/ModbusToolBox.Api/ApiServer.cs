@@ -49,6 +49,8 @@ public sealed class ApiServer : IAsyncDisposable
     {
         o.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
         o.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        // Numbers are JSON numbers (the web default also takes "5"), so the document says "integer", not "integer or string".
+        o.NumberHandling = JsonNumberHandling.Strict;
     }
 
     private readonly WebApplication _app;
@@ -129,6 +131,11 @@ public sealed class ApiServer : IAsyncDisposable
         app.UseExceptionHandler();
         app.UseStatusCodePages();
         app.Use((ctx, next) => CheckToken(ctx, next, options));
+        app.Use(async (ctx, next) =>
+        {
+            try { await next(ctx); }
+            catch (ApiException ex) when (!ctx.Response.HasStarted) { await ex.ToResult().ExecuteAsync(ctx); }
+        });
 
         app.MapOpenApi(BasePath + "/openapi.json").ExcludeFromDescription();
         var api = app.MapGroup(BasePath);
@@ -136,6 +143,7 @@ public sealed class ApiServer : IAsyncDisposable
             .WithName("GetStatus")
             .WithTags("Status")
             .WithSummary("Version, which program answers, the open project and what is running.");
+        MasterRoutes.Map(api);
         return app;
     }
 

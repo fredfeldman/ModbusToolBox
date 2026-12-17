@@ -18,6 +18,7 @@ public sealed class ApiServerTests : IAsyncLifetime
     private sealed class FakeHost : IApiHost
     {
         public string Kind => ApiHostKinds.App;
+        public ApiWorkspace Workspace { get; } = new();
         public ApiStatus GetStatus() => new("9.9.9", ApiServer.ApiVersion, Kind,
             new ApiProject("Bench", @"C:\bench.mbtb.json", ["drive link"], ["drive"]), ["emulator: plant.json"]);
     }

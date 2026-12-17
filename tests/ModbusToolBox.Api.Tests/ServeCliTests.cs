@@ -74,6 +74,58 @@ public sealed partial class ServeCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Serve_reads_and_writes_a_device_through_the_project()
+    {
+        var sim = new Engine.Simulation.ModbusSimulator();
+        var device = sim.AddDevice(1);
+        device.Data.WriteRegisters(Engine.Simulation.DataTable.HoldingRegisters, 0, [1234]);
+        await using var endpoint = sim.StartTcp(new IPEndPoint(IPAddress.Loopback, 0));
+        var projectPath = Path.Combine(_dir, "bench.mbtb.json");
+        new ProjectFile
+        {
+            Name = "Bench",
+            Connections =
+            [
+                new ProjectConnection { Name = "plc", Tcp = $"127.0.0.1:{endpoint.Port}" },
+                new ProjectConnection { Name = "plc-rw", Tcp = $"127.0.0.1:{endpoint.Port}", AllowWrites = true },
+            ],
+        }.Save(projectPath);
+        var tokenPath = Path.Combine(_dir, "api-token");
+
+        var text = new StringWriter();
+        using var output = TextWriter.Synchronized(text);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var run = CliApp.RunAsync(["serve", "--port", "0", "--api-token-file", tokenPath, "--project", projectPath], output, cts.Token);
+        var baseAddress = await WaitForAddress(text, run);
+
+        using (var http = new HttpClient { BaseAddress = baseAddress })
+        {
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", File.ReadAllText(tokenPath).Trim());
+            using var read = await http.PostAsync("api/v1/connections/plc/read", new StringContent("""{ "address": 0 }""", System.Text.Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            using var doc = JsonDocument.Parse(await read.Content.ReadAsStringAsync());
+            Assert.Equal(1234, doc.RootElement.GetProperty("values")[0].GetDouble());
+
+            using var write = await http.PostAsync("api/v1/connections/plc-rw/write", new StringContent("""{ "address": 1, "registers": [99] }""", System.Text.Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.OK, write.StatusCode);
+            Assert.Equal(99, device.Data.ReadRegisters(Engine.Simulation.DataTable.HoldingRegisters, 1, 1)[0]);
+        }
+
+        await cts.CancelAsync();
+        Assert.Equal(ExitCodes.Ok, await run);
+        Assert.Contains("Writes allowed on: plc-rw.", text.ToString());
+        Assert.Contains("Files may be opened from: " + _dir, text.ToString());
+    }
+
+    [Fact]
+    public async Task Serve_refuses_a_missing_api_root()
+    {
+        var text = new StringWriter();
+        Assert.Equal(ExitCodes.Usage, await CliApp.RunAsync(["serve", "--port", "0", "--api-token-file", Path.Combine(_dir, "t"), "--api-root", Path.Combine(_dir, "nope")], text));
+        Assert.Contains("--api-root", text.ToString());
+    }
+
+    [Fact]
     public async Task Serve_reports_a_port_in_use()
     {
         using var taken = new TcpListener(IPAddress.Loopback, 0);

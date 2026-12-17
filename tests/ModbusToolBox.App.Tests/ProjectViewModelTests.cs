@@ -300,6 +300,23 @@ public sealed class ProjectViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Saving_keeps_allow_writes_on_the_connections_the_tabs_show()
+    {
+        var path = WriteProject("api.mbtb.json", """
+            { "name": "api",
+              "connections": [ { "name": "plc", "tcp": "127.0.0.1:1502", "allowWrites": true },
+                               { "name": "bench", "tcp": "127.0.0.1:1503" },
+                               { "name": "other", "tcp": "127.0.0.1:1504", "allowWrites": true } ],
+              "master": { "connection": "plc" },
+              "tests": { "connection": "bench" } }
+            """);
+        Assert.Equal("Opened api.", await _vm.OpenProjectAsync(path));
+        Assert.Equal($"Saved {path}.", _vm.SaveProject(path));
+        var saved = ProjectFile.Load(path).Connections.ToDictionary(c => c.Name, c => c.AllowWrites);
+        Assert.Equal(new Dictionary<string, bool> { ["plc"] = true, ["bench"] = false, ["other"] = true }, saved);
+    }
+
+    [Fact]
     public async Task A_device_whose_tag_map_cant_load_is_kept_when_saving()
     {
         // A profile file that has gone, and a device on a connection the Master tab doesn't use.

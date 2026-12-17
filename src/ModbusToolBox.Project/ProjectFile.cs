@@ -225,6 +225,12 @@ public sealed record ProjectConnection
     public int TimeoutMs { get; init; } = 1000;
     public int Retries { get; init; }
 
+    /// <summary>
+    /// Lets the integration API (and AI assistants through it) write to this connection. Off by default, because the
+    /// API can reach field devices; the app and the mbtb commands write regardless.
+    /// </summary>
+    public bool AllowWrites { get; init; }
+
     [JsonIgnore]
     public FramingMode FramingMode => Framing switch
     {

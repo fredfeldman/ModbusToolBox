@@ -10,6 +10,9 @@ public interface IApiHost
     string Kind { get; }
 
     ApiStatus GetStatus();
+
+    /// <summary>The project, connections and links the master routes use.</summary>
+    ApiWorkspace Workspace { get; }
 }
 
 public static class ApiHostKinds

@@ -108,8 +108,11 @@ public static class ProjectMapper
         var previousDevice = previous?.Master?.Device is { } pd ? previous.Devices.FirstOrDefault(d => string.Equals(d.Name, pd, StringComparison.OrdinalIgnoreCase)) : null;
         // The connection the Master tab was opened with: the master's, else its device's, else the only one (see Apply).
         var masterName = previous?.Master?.Connection ?? previousDevice?.Connection ?? previous?.DefaultConnection()?.Name ?? MasterConnection;
-        var masterConn = ToConnection(m.Link, masterName, baseDirectory, m.TimeoutMs, m.Retries);
-        var testsConn = ToConnection(vm.Tests.Link, previous?.Tests?.Connection is { } tn && tn != masterName ? tn : TestsConnection, baseDirectory, vm.Tests.TimeoutMs, vm.Tests.Retries);
+        // The tabs don't show allowWrites (an API setting), so the saved connections keep the loaded project's.
+        bool AllowsWrites(string n) => previous?.Connections.FirstOrDefault(c => c.Name.Equals(n, StringComparison.OrdinalIgnoreCase))?.AllowWrites ?? false;
+        var masterConn = ToConnection(m.Link, masterName, baseDirectory, m.TimeoutMs, m.Retries) with { AllowWrites = AllowsWrites(masterName) };
+        var testsName = previous?.Tests?.Connection is { } tn && tn != masterName ? tn : TestsConnection;
+        var testsConn = ToConnection(vm.Tests.Link, testsName, baseDirectory, vm.Tests.TimeoutMs, vm.Tests.Retries) with { AllowWrites = AllowsWrites(testsName) };
         var testsSame = testsConn with { Name = masterName } == masterConn;
         var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { masterName, testsConn.Name };
         List<ProjectConnection> connections = [masterConn, .. testsSame ? Array.Empty<ProjectConnection>() : [testsConn],

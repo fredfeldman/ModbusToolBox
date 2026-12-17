@@ -130,6 +130,9 @@
           },
           "retries": {
             "type": "integer"
+          },
+          "allowWrites": {
+            "type": "boolean"
           }
         }
       }
@@ -320,6 +323,9 @@
             },
             "retries": {
               "type": "integer"
+            },
+            "allowWrites": {
+              "type": "boolean"
             }
           }
         },
@@ -438,6 +444,9 @@
             },
             "retries": {
               "type": "integer"
+            },
+            "allowWrites": {
+              "type": "boolean"
             }
           }
         },
@@ -558,6 +567,9 @@
             },
             "retries": {
               "type": "integer"
+            },
+            "allowWrites": {
+              "type": "boolean"
             }
           }
         },
@@ -626,6 +638,9 @@
             },
             "retries": {
               "type": "integer"
+            },
+            "allowWrites": {
+              "type": "boolean"
             }
           }
         },
@@ -694,6 +709,9 @@
             },
             "retries": {
               "type": "integer"
+            },
+            "allowWrites": {
+              "type": "boolean"
             }
           }
         },

@@ -35,10 +35,1026 @@
           }
         }
       }
+    },
+    "/api/v1/project": {
+      "get": {
+        "tags": [
+          "Project"
+        ],
+        "summary": "The open project: its name, file, connections and devices.",
+        "operationId": "GetProject",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProject"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/project/open": {
+      "post": {
+        "tags": [
+          "Project"
+        ],
+        "summary": "Open a project file under a folder the API may open; its connections and devices become addressable by name.",
+        "operationId": "OpenProject",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiOpenProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/connections": {
+      "get": {
+        "tags": [
+          "Connections"
+        ],
+        "summary": "The project's connections and those added through the API.",
+        "operationId": "ListConnections",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiConnection"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Connections"
+        ],
+        "summary": "Add a connection for this session, with the fields of a project connection. Set allowWrites to write through it.",
+        "operationId": "AddConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/connections/{name}": {
+      "delete": {
+        "tags": [
+          "Connections"
+        ],
+        "summary": "Remove a connection added through the API and close its link.",
+        "operationId": "RemoveConnection",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/connections/{name}/read": {
+      "post": {
+        "tags": [
+          "Master"
+        ],
+        "summary": "Read coils, discrete inputs or registers, decoded as a type.",
+        "operationId": "Read",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiReadResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/connections/{name}/write": {
+      "post": {
+        "tags": [
+          "Master"
+        ],
+        "summary": "Write coils or holding registers. The connection must allow writes.",
+        "operationId": "Write",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiWriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiWriteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/connections/{name}/raw": {
+      "post": {
+        "tags": [
+          "Master"
+        ],
+        "summary": "Send a request PDU as it is and get the reply PDU. Anything but a read counts as a write.",
+        "operationId": "SendRaw",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiRawRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRawResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "The project's devices.",
+        "operationId": "ListDevices",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiDevice"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{device}/points": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Read points of a device by name (repeat ?name=), or all of its profile's.",
+        "operationId": "ReadPoints",
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiPointsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{device}/poll": {
+      "post": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Read the device's tag map once (its points, or all of its profile's).",
+        "operationId": "PollDevice",
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiPointsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{device}/points/{point}": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Read one point: scaled, typed, with its unit and enum label.",
+        "operationId": "ReadPoint",
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "point",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiPointValue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Write one point in engineering units or as an enum label. The device's connection must allow writes.",
+        "operationId": "WritePoint",
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "point",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiPointWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiWriteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "ApiConnection": {
+        "required": [
+          "name",
+          "link",
+          "source",
+          "allowWrites",
+          "open"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name, used in the routes."
+          },
+          "link": {
+            "type": "string",
+            "description": "The link, e.g. \"TCP 192.168.1.20:502\"."
+          },
+          "source": {
+            "description": "The project's, or added through the API.",
+            "$ref": "#/components/schemas/ApiConnectionSource"
+          },
+          "allowWrites": {
+            "type": "boolean",
+            "description": "Writes are allowed on it."
+          },
+          "open": {
+            "type": "boolean",
+            "description": "Its link is open now."
+          }
+        },
+        "description": "A connection the API can use."
+      },
+      "ApiConnectionSource": {
+        "enum": [
+          "project",
+          "api"
+        ],
+        "description": "Where a connection comes from."
+      },
+      "ApiDevice": {
+        "required": [
+          "name",
+          "connection",
+          "unit",
+          "profile",
+          "points"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name, used in the routes."
+          },
+          "connection": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Its connection."
+          },
+          "unit": {
+            "type": "integer",
+            "description": "Its unit ID.",
+            "format": "int32"
+          },
+          "profile": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Its profile (library:id or a path relative to the project)."
+          },
+          "points": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The points of its tag map; null means all of the profile's."
+          }
+        },
+        "description": "A device of the project."
+      },
+      "ApiModbusException": {
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "description": "The code, e.g. 2.",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, e.g. illegalDataAddress."
+          }
+        },
+        "description": "An exception code a device answered with [MB-AP] §7."
+      },
+      "ApiOpenProject": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path of the .mbtb.json file; must be under a folder the API may open (relative paths start there)."
+          }
+        },
+        "description": "A project file to open."
+      },
+      "ApiPointsResult": {
+        "required": [
+          "device",
+          "connection",
+          "unit",
+          "profile",
+          "points"
+        ],
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "The device."
+          },
+          "connection": {
+            "type": "string",
+            "description": "Its connection."
+          },
+          "unit": {
+            "type": "integer",
+            "description": "Its unit ID.",
+            "format": "int32"
+          },
+          "profile": {
+            "type": "string",
+            "description": "The profile's name."
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiPointValue"
+            },
+            "description": "The values; a point whose read failed has an error instead."
+          }
+        },
+        "description": "Points read through a device's profile, in as few requests as the limits allow."
+      },
+      "ApiPointValue": {
+        "required": [
+          "name",
+          "value",
+          "text",
+          "display",
+          "unit",
+          "raw",
+          "error"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The point."
+          },
+          "value": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "Engineering value (raw × scale + offset); null for text or when the read failed.",
+            "format": "double"
+          },
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The text of an ascii point."
+          },
+          "display": {
+            "type": "string",
+            "description": "As the app shows it: \"Running (1)\", \"230.5 V\", or the error."
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Engineering unit, e.g. \"V\"."
+          },
+          "raw": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint16"
+            },
+            "description": "The registers (or 0/1 for a bit) as received."
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Why it has no value."
+          }
+        },
+        "description": "One point read through a device's profile."
+      },
+      "ApiPointWrite": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "description": "In engineering units (scaled back to raw by the profile), or an enum label, ON/OFF for a bit, 0x hex,\r\nor text for an ascii point. A JSON number, string or boolean.",
+            "$ref": "#/components/schemas/JsonElement"
+          }
+        },
+        "description": "A new value for a point."
+      },
       "ApiProject": {
         "required": [
           "name",
@@ -71,6 +1087,220 @@
           }
         },
         "description": "The open project: its connections and devices can be named in later calls."
+      },
+      "ApiRawRequest": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "integer",
+            "description": "Unit ID, 0–255.",
+            "format": "int32"
+          },
+          "pdu": {
+            "type": "string",
+            "description": "The request PDU in hex, function code first, e.g. \"03 0000 000A\". Spaces, '-' and ':' are ignored."
+          }
+        },
+        "description": "Send any request PDU and get the reply PDU back."
+      },
+      "ApiRawResult": {
+        "required": [
+          "connection",
+          "unit",
+          "function",
+          "requestPdu",
+          "responsePdu",
+          "outcome",
+          "modbusException",
+          "roundTripMs",
+          "attempts"
+        ],
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection used."
+          },
+          "unit": {
+            "type": "integer",
+            "description": "The unit asked.",
+            "format": "int32"
+          },
+          "function": {
+            "type": "string",
+            "description": "The function code sent."
+          },
+          "requestPdu": {
+            "type": "string",
+            "description": "The PDU sent, in hex."
+          },
+          "responsePdu": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The reply PDU in hex; null when no reply is expected (broadcast, listen-only)."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "success, exceptionResponse or noResponseExpected."
+          },
+          "modbusException": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The exception the device answered with, if it did.",
+                "$ref": "#/components/schemas/ApiModbusException"
+              }
+            ]
+          },
+          "roundTripMs": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "From the end of the request to the first byte of the reply.",
+            "format": "double"
+          },
+          "attempts": {
+            "type": "integer",
+            "description": "Tries it took.",
+            "format": "int32"
+          }
+        },
+        "description": "What came back for a raw request. An exception reply is a reply: it comes with status 200."
+      },
+      "ApiReadRequest": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "integer",
+            "description": "Unit ID (slave address), 0–255.",
+            "format": "int32"
+          },
+          "table": {
+            "description": "The table to read.",
+            "$ref": "#/components/schemas/ApiTable"
+          },
+          "address": {
+            "type": "integer",
+            "description": "First address, 0-based (register 40001 is address 0).",
+            "format": "int32"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Number of values of `type` (bits for coils and discrete inputs, registers for ascii).",
+            "format": "int32"
+          },
+          "type": {
+            "description": "How registers are decoded into values; ignored for coils and discrete inputs.",
+            "$ref": "#/components/schemas/ValueFormat"
+          },
+          "wordOrder": {
+            "description": "Register order for 32- and 64-bit types.",
+            "$ref": "#/components/schemas/ApiWordOrder"
+          }
+        },
+        "description": "Read a range of one table, as `mbtb read`."
+      },
+      "ApiReadResult": {
+        "required": [
+          "connection",
+          "unit",
+          "function",
+          "address",
+          "quantity",
+          "registers",
+          "bits",
+          "values",
+          "text",
+          "roundTripMs",
+          "attempts"
+        ],
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection used."
+          },
+          "unit": {
+            "type": "integer",
+            "description": "The unit asked.",
+            "format": "int32"
+          },
+          "function": {
+            "type": "string",
+            "description": "The function code sent, e.g. \"ReadHoldingRegisters (0x03)\"."
+          },
+          "address": {
+            "type": "integer",
+            "description": "The first address read.",
+            "format": "int32"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Registers or bits read.",
+            "format": "int32"
+          },
+          "registers": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "uint16"
+            },
+            "description": "The registers as received (register tables)."
+          },
+          "bits": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "boolean"
+            },
+            "description": "The bits (coils and discrete inputs)."
+          },
+          "values": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": [
+                "null",
+                "number"
+              ],
+              "format": "double"
+            },
+            "description": "The registers decoded as the request's type (null for one that isn't valid, e.g. bad BCD). 64-bit integers beyond 2^53 lose precision; the registers are exact."
+          },
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The text of an ascii read."
+          },
+          "roundTripMs": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "From the end of the request to the first byte of the reply.",
+            "format": "double"
+          },
+          "attempts": {
+            "type": "integer",
+            "description": "Tries it took, with the connection's retries.",
+            "format": "int32"
+          }
+        },
+        "description": "The values read."
       },
       "ApiStatus": {
         "required": [
@@ -114,6 +1344,349 @@
           }
         },
         "description": "Reply of `GET /api/v1/status`."
+      },
+      "ApiTable": {
+        "enum": [
+          "holding",
+          "input",
+          "coils",
+          "discrete"
+        ],
+        "description": "A Modbus data table that can be read."
+      },
+      "ApiWordOrder": {
+        "enum": [
+          "abcd",
+          "cdab",
+          "badc",
+          "dcba"
+        ],
+        "description": "Register order of 32- and 64-bit values: abcd is big-endian [MB-AP] §4.2; the others are vendor orders."
+      },
+      "ApiWriteRequest": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "integer",
+            "description": "Unit ID, 0–255. 0 on a serial line is a broadcast: nothing answers it.",
+            "format": "int32"
+          },
+          "table": {
+            "description": "The table to write.",
+            "$ref": "#/components/schemas/ApiWriteTable"
+          },
+          "address": {
+            "type": "integer",
+            "description": "First address, 0-based.",
+            "format": "int32"
+          },
+          "registers": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "uint16"
+            },
+            "description": "Raw register values."
+          },
+          "values": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "Values of `type`, each encoded into its registers."
+          },
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Text, two characters per register."
+          },
+          "coils": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "boolean"
+            },
+            "description": "Coil states."
+          },
+          "type": {
+            "description": "How `values` are encoded (hex and bin mean u16).",
+            "$ref": "#/components/schemas/ValueFormat"
+          },
+          "wordOrder": {
+            "description": "Register order for 32- and 64-bit types.",
+            "$ref": "#/components/schemas/ApiWordOrder"
+          },
+          "multiple": {
+            "type": "boolean",
+            "description": "Always use FC 15/16, even for one coil or register."
+          }
+        },
+        "description": "Write coils or holding registers, as `mbtb write`. Give exactly one of `registers`,\r\n`values`, `text` (holding registers) or `coils` (coils)."
+      },
+      "ApiWriteResult": {
+        "required": [
+          "connection",
+          "unit",
+          "point",
+          "function",
+          "address",
+          "quantity",
+          "confirmed",
+          "roundTripMs",
+          "attempts"
+        ],
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "The connection used."
+          },
+          "unit": {
+            "type": "integer",
+            "description": "The unit written to.",
+            "format": "int32"
+          },
+          "point": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The point written, for a point write."
+          },
+          "function": {
+            "type": "string",
+            "description": "The function code sent."
+          },
+          "address": {
+            "type": "integer",
+            "description": "The first address written.",
+            "format": "int32"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Registers or coils written.",
+            "format": "int32"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "The device confirmed it; false for a broadcast, which nothing answers."
+          },
+          "roundTripMs": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "From the end of the request to the first byte of the reply.",
+            "format": "double"
+          },
+          "attempts": {
+            "type": "integer",
+            "description": "Tries it took.",
+            "format": "int32"
+          }
+        },
+        "description": "A write that went through."
+      },
+      "ApiWriteTable": {
+        "enum": [
+          "holding",
+          "coils"
+        ],
+        "description": "A Modbus data table that can be written."
+      },
+      "JsonElement": {},
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "instance": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ProjectConnection": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tcp": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "udp": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "tls": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "security": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectSecurity"
+              }
+            ]
+          },
+          "serial": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "baudRate": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "parity": {
+            "type": "string"
+          },
+          "dataBits": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "stopBits": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "framing": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "retries": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "allowWrites": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ProjectSecurity": {
+        "type": "object",
+        "properties": {
+          "certificate": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "key": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "password": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "ca": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "insecure": {
+            "type": "boolean"
+          },
+          "serverName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "requireClientCertificate": {
+            "type": "boolean"
+          },
+          "roles": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ValueFormat": {
+        "enum": [
+          "u16",
+          "s16",
+          "hex",
+          "bin",
+          "u32",
+          "s32",
+          "f32",
+          "u64",
+          "s64",
+          "f64",
+          "bcd",
+          "ascii"
+        ]
       }
     },
     "securitySchemes": {
@@ -132,6 +1705,18 @@
   "tags": [
     {
       "name": "Status"
+    },
+    {
+      "name": "Project"
+    },
+    {
+      "name": "Connections"
+    },
+    {
+      "name": "Master"
+    },
+    {
+      "name": "Devices"
     }
   ]
 }

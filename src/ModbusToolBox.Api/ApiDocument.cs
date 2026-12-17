@@ -42,7 +42,8 @@ public static class ApiDocument
     public static async Task<string> GenerateAsync(CancellationToken ct = default)
     {
         var token = ApiToken.NewToken();
-        await using var server = await ApiServer.StartAsync(new DocumentHost(), new ApiServerOptions { Port = 0, Token = token }, ct);
+        await using var workspace = new ApiWorkspace();
+        await using var server = await ApiServer.StartAsync(new DocumentHost(workspace), new ApiServerOptions { Port = 0, Token = token }, ct);
         using var http = new HttpClient { BaseAddress = server.BaseAddress };
         http.DefaultRequestHeaders.Authorization = new("Bearer", token);
         var json = await http.GetStringAsync(ApiServer.OpenApiPath, ct);
@@ -54,9 +55,10 @@ public static class ApiDocument
         }) + "\n";
     }
 
-    private sealed class DocumentHost : IApiHost
+    private sealed class DocumentHost(ApiWorkspace workspace) : IApiHost
     {
         public string Kind => ApiHostKinds.Serve;
+        public ApiWorkspace Workspace => workspace;
         public ApiStatus GetStatus() => new(ApiServer.ProductVersion, ApiServer.ApiVersion, Kind, null, []);
     }
 }
