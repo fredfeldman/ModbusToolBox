@@ -7,7 +7,7 @@
     <Deterministic>true</Deterministic>
 
     <!-- Product version: shown in the window title and by mbtb's version option; the MSIX uses Version.0 -->
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>Modbus Tool Box</Product>
     <Company>Modbus Tool Box</Company>
     <Copyright>Copyright © 2026 fredfeldman</Copyright>
