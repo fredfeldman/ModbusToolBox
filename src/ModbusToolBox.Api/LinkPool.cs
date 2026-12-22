@@ -32,8 +32,8 @@ public sealed class LinkPool : IAsyncDisposable
 
     public TimeSpan IdleTime { get; }
 
-    /// <summary>Raised for every transaction on any link (the app's traffic view, later the event stream).</summary>
-    public event Action<string, ModbusTransaction>? Completed;
+    /// <summary>Raised for every transaction on any link (the event stream, the app's traffic view).</summary>
+    public event Action<string, ModbusMaster, ModbusTransaction>? Completed;
 
     /// <summary>Names and descriptions of the links that are open now.</summary>
     public IReadOnlyList<string> OpenLinks()
@@ -71,7 +71,7 @@ public sealed class LinkPool : IAsyncDisposable
                 }
                 link = new Link(connection, master);
                 var linkName = name;
-                master.Completed += t => Completed?.Invoke(linkName, t);
+                master.Completed += t => Completed?.Invoke(linkName, master, t);
                 _links[name] = link;
             }
         }

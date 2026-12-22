@@ -1,4 +1,7 @@
 using System.Text.Json;
+using ModbusToolBox.Engine.Discovery;
+using ModbusToolBox.Engine.Emulation;
+using ModbusToolBox.Engine.Logging;
 using ModbusToolBox.Engine.Simulation;
 using ModbusToolBox.Project;
 
@@ -47,9 +50,35 @@ public sealed class ApiWorkspace : IAsyncDisposable
         _projectPath = projectPath is null ? null : Path.GetFullPath(projectPath);
         if (_projectPath is not null) _roots.Add(Path.GetDirectoryName(_projectPath)!);
         Links = new LinkPool(options.LinkIdleTime);
+        Events = new ApiEvents();
+        Emulation = new ApiPlantSlot("emulation", Events);
+        Simulator = new ApiPlantSlot("simulator", Events);
+        Links.Completed += PublishTraffic;
     }
 
     public LinkPool Links { get; }
+
+    /// <summary>The event stream (<c>/api/v1/events</c>).</summary>
+    public ApiEvents Events { get; }
+
+    /// <summary>Emulated devices: a plant file, a profile on a listener, or the project's Emulation setup.</summary>
+    public ApiPlantSlot Emulation { get; }
+
+    /// <summary>The plain simulator: the project's Simulator setup, or a listener with units and a profile.</summary>
+    public ApiPlantSlot Simulator { get; }
+
+    /// <summary>What runs now, for <c>GET /status</c>: open links, the emulation, the simulator.</summary>
+    public IReadOnlyList<string> Running() =>
+        [.. Links.OpenLinks(), .. new[] { Emulation.Current, Simulator.Current }.OfType<ApiPlant>().Select(p => p.Summary())];
+
+    private long _trafficSeq;
+
+    private void PublishTraffic(string name, Engine.ModbusMaster master, Engine.ModbusTransaction t)
+    {
+        if (!Events.Wants("traffic")) return;
+        foreach (var record in MasterTrafficRecords.From(t, master.Framing.ToString(), name, () => Interlocked.Increment(ref _trafficSeq)))
+            Events.Publish("traffic", record);
+    }
 
     public IReadOnlyList<string> Roots
     {
@@ -203,5 +232,116 @@ public sealed class ApiWorkspace : IAsyncDisposable
         return full;
     }
 
-    public ValueTask DisposeAsync() => Links.DisposeAsync();
+    /// <summary>
+    /// The plant a start request asks for, with its value sources. <paramref name="slot"/> says which project
+    /// setup an empty request means.
+    /// </summary>
+    public (PlantFile Plant, IReadOnlyList<SourceRule> Sources) BuildPlant(ApiPlantStart? body, ApiPlantSlot slot)
+    {
+        body ??= new ApiPlantStart();
+        var simulator = ReferenceEquals(slot, Simulator);
+        var quick = body.Tcp is not null || body.Udp is not null;
+        PlantFile plant;
+        List<string>? projectSources = null;
+
+        if (body.Plant is { } plantPath)
+        {
+            if (quick || body.Profile is not null || body.Units is not null || body.UnknownUnit is not null)
+                throw ApiException.BadRequest("Give a plant file, or tcp/udp with profile and units, not both.");
+            var full = CheckPath(plantPath, "plant");
+            try { plant = PlantFile.Load(full); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { throw ApiException.NotFound($"Plant '{plantPath}' not found."); }
+            catch (Exception ex) when (ex is FormatException or JsonException or IOException or UnauthorizedAccessException)
+            {
+                throw ApiException.BadRequest($"Plant '{plantPath}' can't be read.", ex.Message);
+            }
+        }
+        else if (quick)
+        {
+            if (body.Tcp is not null && body.Udp is not null) throw ApiException.BadRequest("Give tcp or udp, not both.");
+            if (body.UnknownUnit is not (null or "ignore" or "0a" or "0b")) throw ApiException.BadRequest("unknownUnit must be ignore, 0a or 0b.");
+            IReadOnlyList<byte> units;
+            try { units = UnitScanner.ParseUnits(body.Units ?? "1"); }
+            catch (FormatException ex) { throw ApiException.BadRequest($"units: {ex.Message}"); }
+            var profile = ProfileReference(body.Profile);
+            plant = new PlantFile
+            {
+                Name = simulator ? "API simulator" : "API emulation",
+                BaseDirectory = Roots.FirstOrDefault(),
+                Endpoints =
+                [
+                    new PlantEndpoint
+                    {
+                        Tcp = body.Tcp,
+                        Udp = body.Udp,
+                        UnknownUnit = body.UnknownUnit ?? "ignore",
+                        Devices = [.. units.Select(u => new PlantDevice { Unit = u, Profile = profile })],
+                    },
+                ],
+            };
+            if (plant.Validate() is { Count: > 0 } errors) throw ApiException.BadRequest("The listener isn't valid.", string.Join(" ", errors));
+        }
+        else
+        {
+            if (body.Profile is not null || body.Units is not null || body.UnknownUnit is not null)
+                throw ApiException.BadRequest("profile, units and unknownUnit need tcp or udp.");
+            var project = Project.Project ?? throw ApiException.BadRequest($"Nothing to start.",
+                "Give a plant file or tcp/udp, or open a project with a" + (simulator ? " Simulator" : "n Emulation") + " setup.");
+            try
+            {
+                if (simulator)
+                {
+                    var s = project.Simulator is { Listen: { } listen } sim ? sim : throw ApiException.BadRequest("The project has no simulator setup (a listener).");
+                    var endpoint = listen.ToPlantEndpoint([.. UnitScanner.ParseUnits(s.Units).Select(u => new PlantDevice { Unit = u, Profile = s.Profile })]) with
+                    {
+                        UnknownUnit = s.UnknownUnit,
+                        Faults = s.Faults,
+                    };
+                    plant = new PlantFile { Name = "Project simulator", BaseDirectory = project.BaseDirectory, Endpoints = [endpoint] };
+                    projectSources = s.Sources;
+                }
+                else
+                {
+                    plant = project.LoadEmulationPlant() ?? throw ApiException.BadRequest("The project has no emulation setup (a plant, or a profile with listen settings).");
+                }
+            }
+            catch (Exception ex) when (ex is FormatException or JsonException or IOException or UnauthorizedAccessException)
+            {
+                throw ApiException.BadRequest($"The project's {slot.Source} setup can't be used.", ex.Message);
+            }
+        }
+
+        foreach (var f in body.Faults ?? [])
+        {
+            try { FaultRule.Parse(f); }
+            catch (FormatException ex) { throw ApiException.BadRequest($"Fault '{f}': {ex.Message}"); }
+        }
+        if (body.Faults is { Count: > 0 } extra)
+            plant = plant with { Endpoints = [.. plant.Endpoints.Select(e => e with { Faults = [.. e.Faults ?? [], .. extra] })] };
+
+        var sources = new List<SourceRule>();
+        foreach (var text in (projectSources ?? []).Concat(body.Sources ?? []))
+        {
+            try { sources.Add(SourceRule.Parse(text)); }
+            catch (FormatException ex) { throw ApiException.BadRequest($"Source '{text}': {ex.Message}"); }
+        }
+        return (plant, sources);
+    }
+
+    /// <summary>A profile reference from a request: library IDs pass, files must be under the <see cref="Roots"/>.</summary>
+    private string? ProfileReference(string? reference)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return null;
+        var looksLikeFile = reference.Contains('/') || reference.Contains('\\') || reference.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        if (reference.StartsWith("library:", StringComparison.OrdinalIgnoreCase) || !looksLikeFile) return reference;
+        return CheckPath(reference, "profile");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Links.Completed -= PublishTraffic;
+        await Emulation.DisposeAsync();
+        await Simulator.DisposeAsync();
+        await Links.DisposeAsync();
+    }
 }

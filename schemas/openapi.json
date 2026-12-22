@@ -829,10 +829,2025 @@
           }
         }
       }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "WebSocket of live events. Connect with ?topic=traffic&topic=emulation, or send {\"subscribe\": [...]} / {\"unsubscribe\": [...]}. Each text message is {\"topic\", \"time\", \"data\"}: traffic records in the .jsonl log's shape, emulation activity entries.",
+        "operationId": "Events",
+        "parameters": [
+          {
+            "name": "topic",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation": {
+      "get": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Whether the emulated devices run, where they listen and their devices.",
+        "operationId": "GetEmulation",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiPlantStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/start": {
+      "post": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Start the emulated devices: a plant file, tcp or udp with a profile and units, or (with an empty body) the project's Emulation setup.",
+        "operationId": "StartEmulation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApiPlantStart"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiPlantStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/stop": {
+      "post": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Stop the emulated devices, if they run.",
+        "operationId": "StopEmulation",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/activity": {
+      "get": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "The activity log (the last 1000 entries): requests and replies, connections, state changes. ?after=SEQ gives only newer ones.",
+        "operationId": "EmulationActivity",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiActivity"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/devices/{id}": {
+      "get": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "One device: unit, profile, state.",
+        "operationId": "GetEmulationDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedDevice"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/devices/{id}/activity": {
+      "get": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "The activity log of one device.",
+        "operationId": "EmulationDeviceActivity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiActivity"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/devices/{id}/points": {
+      "get": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Every point of a device as the device sees it now.",
+        "operationId": "ReadEmulationPoints",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiEmulatedPoint"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/devices/{id}/points/{point}": {
+      "get": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "One point of a device as the device sees it now.",
+        "operationId": "ReadEmulationPoint",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "point",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedPoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Force a point's value as the device holds it (engineering units, an enum label, ON/OFF or text). A value source on the point keeps overriding it; write rules don't run.",
+        "operationId": "SetEmulationPoint",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "point",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiPointWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedPoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/devices/{id}/state": {
+      "post": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Put the device's state machine in a state.",
+        "operationId": "ForceEmulationState",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiForceState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedDevice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/devices/{id}/power-cycle": {
+      "post": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Power-cycle a device: volatile points back to their start values, the state machine to its first state, counters cleared.",
+        "operationId": "PowerCycleEmulationDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedDevice"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/devices/{id}/faults": {
+      "get": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "The fault rules that apply to a device: its own and its endpoint's.",
+        "operationId": "ListEmulationFaults",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiFault"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Add a fault rule for a device, in the simulator's syntax: exception=CODE, delay=MS, drop, crc, … with fc=, address=, every=, percent=, times=.",
+        "operationId": "AddEmulationFault",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiFaultAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiFault"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Remove the device's own fault rules (the endpoint's stay).",
+        "operationId": "ClearEmulationFaults",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiFault"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emulation/devices/{id}/registers": {
+      "get": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Read a device's table as it holds it (?table=holding|input|coils|discrete&address=&count=, at most 2000), value sources applied.",
+        "operationId": "ReadEmulationRegisters",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "address",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRegisters"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Emulation"
+        ],
+        "summary": "Put values straight into a device's table (inputs too): no write rules, no range checks. A value source on an address keeps overriding it.",
+        "operationId": "SetEmulationRegisters",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiRegisterWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator": {
+      "get": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Whether the simulator run, where they listen and their devices.",
+        "operationId": "GetSimulator",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiPlantStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/start": {
+      "post": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Start the simulator: a plant file, tcp or udp with a profile and units, or (with an empty body) the project's Simulator setup.",
+        "operationId": "StartSimulator",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApiPlantStart"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiPlantStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/stop": {
+      "post": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Stop the simulator, if they run.",
+        "operationId": "StopSimulator",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/activity": {
+      "get": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "The activity log (the last 1000 entries): requests and replies, connections, state changes. ?after=SEQ gives only newer ones.",
+        "operationId": "SimulatorActivity",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiActivity"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/devices/{id}": {
+      "get": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "One device: unit, profile, state.",
+        "operationId": "GetSimulatorDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedDevice"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/devices/{id}/activity": {
+      "get": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "The activity log of one device.",
+        "operationId": "SimulatorDeviceActivity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiActivity"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/devices/{id}/points": {
+      "get": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Every point of a device as the device sees it now.",
+        "operationId": "ReadSimulatorPoints",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiEmulatedPoint"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/devices/{id}/points/{point}": {
+      "get": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "One point of a device as the device sees it now.",
+        "operationId": "ReadSimulatorPoint",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "point",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedPoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Force a point's value as the device holds it (engineering units, an enum label, ON/OFF or text). A value source on the point keeps overriding it; write rules don't run.",
+        "operationId": "SetSimulatorPoint",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "point",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiPointWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedPoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/devices/{id}/state": {
+      "post": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Put the device's state machine in a state.",
+        "operationId": "ForceSimulatorState",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiForceState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedDevice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/devices/{id}/power-cycle": {
+      "post": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Power-cycle a device: volatile points back to their start values, the state machine to its first state, counters cleared.",
+        "operationId": "PowerCycleSimulatorDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEmulatedDevice"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/devices/{id}/faults": {
+      "get": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "The fault rules that apply to a device: its own and its endpoint's.",
+        "operationId": "ListSimulatorFaults",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiFault"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Add a fault rule for a device, in the simulator's syntax: exception=CODE, delay=MS, drop, crc, … with fc=, address=, every=, percent=, times=.",
+        "operationId": "AddSimulatorFault",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiFaultAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiFault"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Remove the device's own fault rules (the endpoint's stay).",
+        "operationId": "ClearSimulatorFaults",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiFault"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/devices/{id}/registers": {
+      "get": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Read a device's table as it holds it (?table=holding|input|coils|discrete&address=&count=, at most 2000), value sources applied.",
+        "operationId": "ReadSimulatorRegisters",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "address",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRegisters"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Simulator"
+        ],
+        "summary": "Put values straight into a device's table (inputs too): no write rules, no range checks. A value source on an address keeps overriding it.",
+        "operationId": "SetSimulatorRegisters",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiRegisterWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "ApiActivity": {
+        "required": [
+          "seq",
+          "time",
+          "timestampUs",
+          "source",
+          "endpoint",
+          "device",
+          "unit",
+          "kind",
+          "link",
+          "request",
+          "reply",
+          "faults",
+          "note"
+        ],
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "description": "Increasing number; pass the last one as `after` to get only newer entries.",
+            "format": "int64"
+          },
+          "time": {
+            "type": "string",
+            "description": "UTC time (ISO 8601)."
+          },
+          "timestampUs": {
+            "type": "integer",
+            "description": "Microseconds since 1970, the clock of the traffic logs.",
+            "format": "int64"
+          },
+          "source": {
+            "type": "string",
+            "description": "`emulation` or `simulator`."
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "The endpoint it happened on."
+          },
+          "device": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The device id, when one device is concerned."
+          },
+          "unit": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "description": "Unit address of the request.",
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`request`, `framingError`, `connected`, `disconnected` or `note` (state changes, write rules, power cycles)."
+          },
+          "link": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The master's address, when known."
+          },
+          "request": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "What was asked, e.g. \"Read Holding Registers 0 ×10\"."
+          },
+          "reply": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "What was answered, or \"no reply\"."
+          },
+          "faults": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Faults that fired on this request."
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Extra detail."
+          }
+        },
+        "description": "One entry of an activity log, and the payload of the `emulation` event topic."
+      },
       "ApiConnection": {
         "required": [
           "name",
@@ -919,6 +2934,167 @@
         },
         "description": "A device of the project."
       },
+      "ApiEmulatedDevice": {
+        "required": [
+          "id",
+          "name",
+          "unit",
+          "endpoint",
+          "profile",
+          "state",
+          "states",
+          "points",
+          "replay"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its name in the plant, else its unit address; `-e2` etc. is added when two endpoints share one."
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Its name in the plant file, if any."
+          },
+          "unit": {
+            "type": "integer",
+            "description": "Unit address.",
+            "format": "int32"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "The endpoint it answers on."
+          },
+          "profile": {
+            "type": "string",
+            "description": "The profile's name."
+          },
+          "state": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The state machine's current state, or null without one."
+          },
+          "states": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every state of the state machine."
+          },
+          "points": {
+            "type": "integer",
+            "description": "How many points the profile has.",
+            "format": "int32"
+          },
+          "replay": {
+            "type": "boolean",
+            "description": "True when it replays a capture."
+          }
+        },
+        "description": "An emulated device."
+      },
+      "ApiEmulatedPoint": {
+        "required": [
+          "name",
+          "value",
+          "text",
+          "display",
+          "raw",
+          "unit"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Point name."
+          },
+          "value": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "Value in engineering units; null for text points.",
+            "format": "double"
+          },
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The text of an ascii point."
+          },
+          "display": {
+            "type": "string",
+            "description": "As shown to people: scaled, with unit and enum label."
+          },
+          "raw": {
+            "type": "string",
+            "description": "The registers or bit behind it."
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Engineering unit."
+          }
+        },
+        "description": "A point of an emulated device, as the device sees it."
+      },
+      "ApiFault": {
+        "required": [
+          "rule",
+          "scope",
+          "fired"
+        ],
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string",
+            "description": "The rule in the simulator's syntax."
+          },
+          "scope": {
+            "type": "string",
+            "description": "`device` (only this unit; removed by `DELETE …/faults`) or `endpoint` (every unit on the endpoint)."
+          },
+          "fired": {
+            "type": "integer",
+            "description": "How often it has fired.",
+            "format": "int64"
+          }
+        },
+        "description": "A fault rule that applies to a device."
+      },
+      "ApiFaultAdd": {
+        "required": [
+          "rule"
+        ],
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string",
+            "description": "A fault in the simulator's syntax, e.g. `exception=6,every=3` or `delay=500,fc=3`; it applies to this device only."
+          }
+        },
+        "description": "Body of `POST …/devices/{id}/faults`."
+      },
+      "ApiForceState": {
+        "required": [
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          }
+        },
+        "description": "Body of `POST …/devices/{id}/state`."
+      },
       "ApiModbusException": {
         "required": [
           "code",
@@ -947,6 +3123,144 @@
           }
         },
         "description": "A project file to open."
+      },
+      "ApiPlantEndpoint": {
+        "required": [
+          "name",
+          "listening",
+          "port"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The endpoint's name or description."
+          },
+          "listening": {
+            "type": "string",
+            "description": "What it listens on, e.g. `TCP 127.0.0.1:1502`."
+          },
+          "port": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "description": "The TCP or UDP port it got (useful after port 0), else null.",
+            "format": "int32"
+          }
+        },
+        "description": "One listener of a running plant."
+      },
+      "ApiPlantStart": {
+        "type": "object",
+        "properties": {
+          "plant": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A plant file (JSON) under a folder the API may open."
+          },
+          "profile": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Without a plant: `library:ID`, a library ID or a profile file. Default: the generic device."
+          },
+          "tcp": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Without a plant: listen for TCP masters on `[address:]port`; port 0 picks a free one."
+          },
+          "udp": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Without a plant: listen for UDP requests on `[address:]port`."
+          },
+          "units": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Without a plant: unit addresses, e.g. `1`, `1-4` or `1,2,7`. Default 1."
+          },
+          "unknownUnit": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Without a plant: MBAP requests for units not served: `ignore`, `0a` or `0b`."
+          },
+          "faults": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Fault rules in the simulator's syntax (e.g. `exception=6,every=3`), on every endpoint."
+          },
+          "sources": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Value sources, e.g. `hr:0=sine,max=1000,period=5000`, on every device."
+          }
+        },
+        "description": "Body of `POST /emulation/start` and `POST /simulator/start`. Give a plant file, or a listener\r\n(`tcp` or `udp`) with an optional profile and units; with neither, the project's Emulation (or\r\nSimulator) setup runs. Faults and value sources are added on top of any of them."
+      },
+      "ApiPlantStatus": {
+        "required": [
+          "running",
+          "name",
+          "endpoints",
+          "devices",
+          "requests"
+        ],
+        "type": "object",
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "description": "False when nothing runs; the other fields are then empty."
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The plant's name."
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiPlantEndpoint"
+            },
+            "description": "Where it listens."
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiEmulatedDevice"
+            },
+            "description": "The devices, by the id the other routes use."
+          },
+          "requests": {
+            "type": "integer",
+            "description": "Requests answered (or not) since it started.",
+            "format": "int64"
+          }
+        },
+        "description": "A running emulation or simulator (`GET /emulation`, `GET /simulator`)."
       },
       "ApiPointsResult": {
         "required": [
@@ -1301,6 +3615,82 @@
           }
         },
         "description": "The values read."
+      },
+      "ApiRegisters": {
+        "required": [
+          "device",
+          "table",
+          "address",
+          "registers",
+          "bits"
+        ],
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "table": {
+            "$ref": "#/components/schemas/ApiTable"
+          },
+          "address": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "registers": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "uint16"
+            }
+          },
+          "bits": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "boolean"
+            }
+          }
+        },
+        "description": "A device's table contents."
+      },
+      "ApiRegisterWrite": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "$ref": "#/components/schemas/ApiTable"
+          },
+          "address": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "registers": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "uint16"
+            },
+            "description": "Register values (holding or input)."
+          },
+          "bits": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "boolean"
+            },
+            "description": "Bit values (coils or discrete inputs)."
+          }
+        },
+        "description": "Body of `PUT …/devices/{id}/registers`: values put straight into a device's tables, with no write rules run."
       },
       "ApiStatus": {
         "required": [
@@ -1717,6 +4107,15 @@
     },
     {
       "name": "Devices"
+    },
+    {
+      "name": "Events"
+    },
+    {
+      "name": "Emulation"
+    },
+    {
+      "name": "Simulator"
     }
   ]
 }

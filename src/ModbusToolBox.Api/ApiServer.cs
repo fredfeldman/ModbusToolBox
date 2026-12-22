@@ -130,6 +130,7 @@ public sealed class ApiServer : IAsyncDisposable
         app.UseHostFiltering();
         app.UseExceptionHandler();
         app.UseStatusCodePages();
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.Use((ctx, next) => CheckToken(ctx, next, options));
         app.Use(async (ctx, next) =>
         {
@@ -144,6 +145,7 @@ public sealed class ApiServer : IAsyncDisposable
             .WithTags("Status")
             .WithSummary("Version, which program answers, the open project and what is running.");
         MasterRoutes.Map(api);
+        EmulationRoutes.Map(api);
         return app;
     }
 

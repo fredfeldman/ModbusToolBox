@@ -13,11 +13,13 @@ public static class ServeCommand
         var tokenFile = new Option<string?>("--api-token-file") { Description = $"Token file; made if it doesn't exist. Default: {ApiToken.DefaultPath}." };
         var roots = new Option<string[]>("--api-root") { Description = "A folder whose files API calls may open (projects, certificates); repeatable. The --project's folder is always allowed.", AllowMultipleArgumentsPerToken = false };
         var proj = new ProjectOptions();
+        var allowScripts = CliApp.AllowScriptsOption();
 
         var cmd = new Command("serve", "Run the integration API (HTTP + JSON on localhost) until Ctrl+C, without the app.");
         cmd.Add(port);
         cmd.Add(tokenFile);
         cmd.Add(roots);
+        cmd.Add(allowScripts);
         proj.AddTo(cmd, master: false);
 
         cmd.SetAction((r, ct) => CliApp.Guard(output, async () =>
@@ -33,6 +35,7 @@ public static class ServeCommand
             foreach (var root in rootList)
                 if (!Directory.Exists(root)) throw new UsageException($"--api-root '{root}' is not a folder.");
 
+            Engine.Emulation.DeviceScripts.TrustAll = r.GetValue(allowScripts);
             await using var host = new ServeHost(new ApiWorkspace(new ApiWorkspaceOptions { Roots = rootList }, project, r.GetValue(proj.Project)));
             await using var server = await ApiServer.StartAsync(host, new ApiServerOptions { Port = r.GetValue(port), Token = token, TokenPath = tokenPath }, ct);
             var api = new Uri(server.BaseAddress, ApiServer.BasePath);
@@ -41,6 +44,7 @@ public static class ServeCommand
             var writable = project?.Connections.Where(c => c.AllowWrites).Select(c => c.Name).ToList() ?? [];
             output.WriteLine(writable.Count > 0 ? $"Writes allowed on: {string.Join(", ", writable)}." : "Writes: no connection allows them (set \"allowWrites\" on a connection).");
             if (host.Workspace.Roots.Count > 0) output.WriteLine($"Files may be opened from: {string.Join(", ", host.Workspace.Roots)}");
+            if (r.GetValue(allowScripts)) output.WriteLine("Profile scripts: allowed (--allow-scripts).");
             output.WriteLine($"Token: in {tokenPath}; send it as 'Authorization: Bearer <token>'.");
             output.WriteLine($"OpenAPI: {new Uri(server.BaseAddress, ApiServer.OpenApiPath)}");
             output.WriteLine("Press Ctrl+C to stop.");
@@ -81,7 +85,7 @@ internal sealed class ServeHost(ApiWorkspace workspace) : IApiHost, IAsyncDispos
     public ApiWorkspace Workspace { get; } = workspace;
 
     public ApiStatus GetStatus() => new(
-        ApiServer.ProductVersion, ApiServer.ApiVersion, Kind, Workspace.DescribeProject(), Workspace.Links.OpenLinks());
+        ApiServer.ProductVersion, ApiServer.ApiVersion, Kind, Workspace.DescribeProject(), Workspace.Running());
 
     public ValueTask DisposeAsync() => Workspace.DisposeAsync();
 }

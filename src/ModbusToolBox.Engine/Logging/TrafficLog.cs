@@ -28,28 +28,44 @@ public sealed class MasterTrafficLog : IDisposable
 
     private void OnCompleted(ModbusTransaction t)
     {
-        var format = _master.Framing.ToString();
-        var request = Interlocked.Increment(ref _sequence);
+        foreach (var line in MasterTrafficRecords.From(t, _master.Framing.ToString(), _link, () => Interlocked.Increment(ref _sequence)))
+            _log.WriteLine(MonitorExport.ToJsonLine(line));
+    }
+
+    public void Dispose() => _master.Completed -= OnCompleted;
+}
+
+/// <summary>
+/// The records of one master transaction in the monitor's .jsonl shape: a Request, then a Response (with the reply
+/// time) or an Event saying why there was none. Used by <see cref="MasterTrafficLog"/> and the API's event stream.
+/// </summary>
+public static class MasterTrafficRecords
+{
+    public static List<Dictionary<string, object?>> From(ModbusTransaction t, string format, string link, Func<long> nextSeq)
+    {
+        var lines = new List<Dictionary<string, object?>>(2);
+        var request = nextSeq();
         var requestPdu = t.Request.ToPdu();
-        _log.WriteLine(MonitorExport.ToJsonLine(Fields(request, t.SentUs, "Frame", format, "Request", t.UnitId, requestPdu[0], t.TransactionId,
-            FrameSummary.DescribeRequest(t.Request), t.RequestAdu, attempts: t.Attempts > 1 ? t.Attempts : null)));
+        lines.Add(Fields(link, request, t.SentUs, "Frame", format, "Request", t.UnitId, requestPdu[0], t.TransactionId,
+            FrameSummary.DescribeRequest(t.Request), t.RequestAdu, attempts: t.Attempts > 1 ? t.Attempts : null));
 
         if (t.Response is { } response && t.ResponseAdu is { } rx)
         {
             var pdu = response.ToPdu();
             var issues = t.Outcome == TransactionOutcome.InvalidResponse && t.Error is { } e ? new[] { e } : null;
-            _log.WriteLine(MonitorExport.ToJsonLine(Fields(Interlocked.Increment(ref _sequence), t.ReceivedUs ?? t.SentUs, "Frame", format, "Response",
+            lines.Add(Fields(link, nextSeq(), t.ReceivedUs ?? t.SentUs, "Frame", format, "Response",
                 t.UnitId, pdu[0], t.TransactionId, FrameSummary.DescribeResponse(pdu, requestPdu), rx,
-                replyMs: t.RoundTrip?.TotalMilliseconds, paired: request, issues: issues)));
+                replyMs: t.RoundTrip?.TotalMilliseconds, paired: request, issues: issues));
         }
         else if (t.Outcome != TransactionOutcome.NoResponseExpected)
         {
-            _log.WriteLine(MonitorExport.ToJsonLine(Fields(Interlocked.Increment(ref _sequence), t.ReceivedUs ?? MonotonicClock.NowUs, "Event", null, null,
-                t.UnitId, null, t.TransactionId, $"{t.Outcome}: {t.Error ?? "no reply"}", t.ResponseAdu ?? [], paired: request)));
+            lines.Add(Fields(link, nextSeq(), t.ReceivedUs ?? MonotonicClock.NowUs, "Event", null, null,
+                t.UnitId, null, t.TransactionId, $"{t.Outcome}: {t.Error ?? "no reply"}", t.ResponseAdu ?? [], paired: request));
         }
+        return lines;
     }
 
-    private Dictionary<string, object?> Fields(long seq, long monotonicUs, string kind, string? format, string? direction, byte unit, byte? function,
+    private static Dictionary<string, object?> Fields(string link, long seq, long monotonicUs, string kind, string? format, string? direction, byte unit, byte? function,
         ushort? tid, string summary, byte[] bytes, double? replyMs = null, long? paired = null, string[]? issues = null, int? attempts = null)
     {
         var us = CaptureClock.FromMonotonic(monotonicUs);
@@ -58,7 +74,7 @@ public sealed class MasterTrafficLog : IDisposable
             ["seq"] = seq,
             ["time"] = DateTime.UnixEpoch.AddTicks(us * 10).ToString("O", CultureInfo.InvariantCulture),
             ["timestampUs"] = us,
-            ["link"] = _link,
+            ["link"] = link,
             ["kind"] = kind,
             ["format"] = format,
             ["direction"] = direction,
@@ -73,8 +89,6 @@ public sealed class MasterTrafficLog : IDisposable
             ["bytes"] = Convert.ToHexString(bytes),
         };
     }
-
-    public void Dispose() => _master.Completed -= OnCompleted;
 }
 
 /// <summary>

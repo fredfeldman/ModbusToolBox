@@ -118,6 +118,52 @@ public sealed partial class ServeCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Serve_runs_the_project_emulation_and_streams_its_events()
+    {
+        var projectPath = Path.Combine(_dir, "emu.mbtb.json");
+        new ProjectFile
+        {
+            Name = "Emu",
+            Emulation = new ProjectEmulation { Profile = "library:generic-vfd", Listen = new ProjectConnection { Tcp = "127.0.0.1:0" }, Units = "3" },
+        }.Save(projectPath);
+        var tokenPath = Path.Combine(_dir, "api-token");
+        var text = new StringWriter();
+        using var output = TextWriter.Synchronized(text);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var run = CliApp.RunAsync(["serve", "--port", "0", "--api-token-file", tokenPath, "--project", projectPath], output, cts.Token);
+        var baseAddress = await WaitForAddress(text, run);
+        var token = File.ReadAllText(tokenPath).Trim();
+
+        using (var http = new HttpClient { BaseAddress = baseAddress })
+        {
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var start = await http.PostAsync("api/v1/emulation/start", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+
+            using var socket = new System.Net.WebSockets.ClientWebSocket();
+            socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
+            await socket.ConnectAsync(new Uri($"ws://localhost:{baseAddress.Port}/api/v1/events?topic=emulation"), cts.Token);
+            var buffer = new byte[16384];
+            var hello = await socket.ReceiveAsync(buffer, cts.Token);
+            Assert.Contains("\"subscribed\"", System.Text.Encoding.UTF8.GetString(buffer, 0, hello.Count));
+
+            using var force = await http.PostAsync("api/v1/emulation/devices/3/state", new StringContent("""{ "state": "Fault" }""", System.Text.Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.OK, force.StatusCode);
+            var note = await socket.ReceiveAsync(buffer, cts.Token);
+            var message = System.Text.Encoding.UTF8.GetString(buffer, 0, note.Count);
+            Assert.Contains("\"kind\":\"note\"", message);
+            Assert.Contains("Fault", message);
+
+            using var status = await http.GetAsync("api/v1/status");
+            Assert.Contains("emulation: Project emulation", await status.Content.ReadAsStringAsync());
+            await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, null, cts.Token);
+        }
+
+        await cts.CancelAsync();
+        Assert.Equal(ExitCodes.Ok, await run);
+    }
+
+    [Fact]
     public async Task Serve_refuses_a_missing_api_root()
     {
         var text = new StringWriter();
